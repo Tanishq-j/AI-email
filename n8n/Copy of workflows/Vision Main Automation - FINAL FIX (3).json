@@ -159,11 +159,11 @@
             },
             {
               "name": "content",
-              "value": "={{ $('Analyze document1').item.json.content.parts[0].text }}"
+              "value": "={{ $('Analyze document1').isExecuted ? $('Analyze document1').item.json.content.parts[0].text : $('Code in JavaScript1').item.json.content }}"
             },
             {
               "name": "attachment_analysis",
-              "value": "={{ $('Analyze document1').item.json.content.parts[0].text }}"
+              "value": "={{ $('Analyze document1').isExecuted ? $('Analyze document1').item.json.content.parts[0].text : \"No attachment\" }}"
             }
           ]
         },
@@ -327,7 +327,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "95e27877-3559-42d0-830a-ca0c4fd67d91",
+  "versionId": "55b0552a-5695-4a05-af4f-50b3304b74e9",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "8fed0a8d6c2a54f94de28c9ef58c5b89a59fc5e2c0ab498a8df1d24372114ead"
