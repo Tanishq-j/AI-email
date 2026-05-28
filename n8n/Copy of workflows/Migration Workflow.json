@@ -1,0 +1,132 @@
+{
+  "name": "Migration Workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "dd69409e-b39a-4bbf-9e15-b4fc750dc659",
+      "name": "When clicking \"Test Workflow\"",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        336,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "filters": {
+          "q": "is:inbox"
+        }
+      },
+      "id": "53c6d6c0-d30e-412d-8fe5-a7ac0db6fac8",
+      "name": "Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        544,
+        128
+      ],
+      "webhookId": "4fae9459-e6e7-4590-87a2-8798cb9b6738",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "tkqRW2XjpfGRoeEd",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nreturn items.map(item => {\n    const json = item.json;\n    const payload = json.payload || {};\n    const headers = payload.headers || [];\n\n    // Helper function to find a key regardless of Case (e.g., 'From' vs 'from')\n    const getVal = (obj, key) => {\n        const foundKey = Object.keys(obj).find(k => k.toLowerCase() === key.toLowerCase());\n        return foundKey ? obj[foundKey] : null;\n    };\n\n    // 1. Robust Sender Extraction\n    // Checks root (Simplify mode), then headers (Full mode)\n    const rawFrom = getVal(json, 'from') || \n                    headers.find(h => h.name.toLowerCase() === 'from')?.value || \n                    'unknown@example.com';\n    \n    // Extract actual email from \"Name <email@domain.com>\" format\n    const emailMatch = rawFrom.match(/<([^>]+)>/);\n    const sender_email = emailMatch ? emailMatch[1] : rawFrom;\n\n    // 2. Robust Subject Extraction\n    const subject = getVal(json, 'subject') || \n                    headers.find(h => h.name.toLowerCase() === 'subject')?.value || \n                    'No Subject';\n\n    // 3. Robust Content Extraction\n    let content = '';\n    if (getVal(json, 'text')) {\n        content = getVal(json, 'text');\n    } else if (getVal(json, 'html')) {\n        // Basic HTML strip\n        content = getVal(json, 'html').replace(/<[^>]*>/g, ' '); \n    } else if (payload.parts) {\n        const textPart = payload.parts.find(p => p.mimeType === 'text/plain');\n        if (textPart && textPart.body.data) {\n            content = Buffer.from(textPart.body.data, 'base64').toString('utf8');\n        }\n    } else if (payload.body && payload.body.data) {\n        content = Buffer.from(payload.body.data, 'base64').toString('utf8');\n    }\n    \n    // Final fallback to snippet if content is still empty\n    if (!content.trim()) content = json.snippet || '';\n\n    return {\n        json: {\n            sender_email: sender_email.trim(),\n            subject: subject.trim(),\n            content: content.trim()\n        }\n    };\n});"
+      },
+      "id": "11936170-1a56-443f-a0ac-1a1618295e5e",
+      "name": "Clean Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/process-email",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "sender_email",
+              "value": "={{$json.sender_email}}"
+            },
+            {
+              "name": "subject",
+              "value": "={{$json.subject}}"
+            },
+            {
+              "name": "content",
+              "value": "={{$json.content}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7ee36383-58bf-4aad-98a8-a5b15df0613a",
+      "name": "FastAPI Gateway",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        944,
+        128
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking \"Test Workflow\"": {
+      "main": [
+        [
+          {
+            "node": "Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail": {
+      "main": [
+        [
+          {
+            "node": "Clean Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean Data": {
+      "main": [
+        [
+          {
+            "node": "FastAPI Gateway",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "bbef911f-9585-4106-a0d9-798b6cc25c61",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8fed0a8d6c2a54f94de28c9ef58c5b89a59fc5e2c0ab498a8df1d24372114ead"
+  },
+  "id": "ByxN7ca36h56IclU",
+  "tags": []
+}

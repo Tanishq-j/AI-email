@@ -1,0 +1,872 @@
+{
+  "name": "Post Urgent_Fire Tiered v2",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "c69bd0d4-a726-4c1c-a9a7-bf7a9337c32a",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -4608,
+        2832
+      ],
+      "id": "e986b01a-6e33-4d53-94de-e6d8e5d24b3c",
+      "name": "Webhook",
+      "webhookId": "c69bd0d4-a726-4c1c-a9a7-bf7a9337c32a"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ss-resolved-01",
+                    "leftValue": "={{ $json.body.status }}",
+                    "rightValue": "resolved",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Resolved"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ss-escalated-01",
+                    "leftValue": "={{ $json.body.status }}",
+                    "rightValue": "escalated",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Escalate"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ss-fp-01",
+                    "leftValue": "={{ $json.body.status }}",
+                    "rightValue": "false_positive",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "False Positive"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -4384,
+        2816
+      ],
+      "id": "1535a5ec-7b88-46fc-864a-d67a56ebfc1e",
+      "name": "Status Switch"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ts-t1-lte50",
+                    "leftValue": "={{ $json.body.analysis.urgency_score }}",
+                    "rightValue": 50,
+                    "operator": {
+                      "type": "number",
+                      "operation": "lte"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Tier 1"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ts-t2-gt50",
+                    "leftValue": "={{ $json.body.analysis.urgency_score }}",
+                    "rightValue": 50,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gt"
+                    }
+                  },
+                  {
+                    "id": "ts-t2-lte70",
+                    "leftValue": "={{ $json.body.analysis.urgency_score }}",
+                    "rightValue": 70,
+                    "operator": {
+                      "type": "number",
+                      "operation": "lte"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Tier 2"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ts-t3-gt70",
+                    "leftValue": "={{ $json.body.analysis.urgency_score }}",
+                    "rightValue": 70,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gt"
+                    }
+                  },
+                  {
+                    "id": "ts-t3-lte85",
+                    "leftValue": "={{ $json.body.analysis.urgency_score }}",
+                    "rightValue": 85,
+                    "operator": {
+                      "type": "number",
+                      "operation": "lte"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Tier 3"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "ts-t4-gt85",
+                    "leftValue": "={{ $json.body.analysis.urgency_score }}",
+                    "rightValue": 85,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gt"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Tier 4"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -4160,
+        2960
+      ],
+      "id": "eee73c15-efae-4045-b15a-2a9905b25ed8",
+      "name": "Urgency Tier Switch"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0ASWM6TRK5",
+          "mode": "id"
+        },
+        "text": "=:mag: *Tier 1: Low Urgency Signal* (Score: {{ $('Webhook').item.json.body.analysis.urgency_score }}%)\n*Subject:* {{ $('Webhook').item.json.body.mail.subject }}\n*Summary:* {{ $('Webhook').item.json.body.analysis.summary }}\n*From:* {{ $('Webhook').item.json.body.mail.sender_mail }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        -3904,
+        2768
+      ],
+      "id": "6034281c-43b0-40cd-bf5f-8653a170365d",
+      "name": "Tier 1: Slack #prod-issues",
+      "webhookId": "9c2e8952-b909-4df6-9252-266a0a4501f5",
+      "credentials": {
+        "slackApi": {
+          "id": "A4HawA8XorXQ0Hpr",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "project": {
+          "__rl": true,
+          "value": "10001",
+          "mode": "list",
+          "cachedResultName": "DEMO"
+        },
+        "issueType": {
+          "__rl": true,
+          "value": "10006",
+          "mode": "list",
+          "cachedResultName": "Bug"
+        },
+        "summary": "=Tier 2 | {{ $('Webhook').item.json.body.analysis.entities.issue_type }}: {{ $('Webhook').item.json.body.analysis.summary }}",
+        "additionalFields": {
+          "description": "=Urgency Score: {{ $('Webhook').item.json.body.analysis.urgency_score }}%\nSender: {{ $('Webhook').item.json.body.mail.sender_mail }}\nAffected System: {{ $('Webhook').item.json.body.analysis.entities.affected_system }}"
+        }
+      },
+      "type": "n8n-nodes-base.jira",
+      "typeVersion": 1,
+      "position": [
+        -3904,
+        2960
+      ],
+      "id": "fd92dee1-e60e-49c3-a0b6-282af66af3fe",
+      "name": "Tier 2: Jira Task",
+      "credentials": {
+        "jiraSoftwareCloudApi": {
+          "id": "7Ml59y7ZCt8I2Yvn",
+          "name": "Jira SW Cloud account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0ASWM6TRK5",
+          "mode": "id"
+        },
+        "text": "=:warning: *Tier 2 Alert* — @on-call (Score: {{ $('Webhook').item.json.body.analysis.urgency_score }}%)\n*Summary:* {{ $('Webhook').item.json.body.analysis.summary }}\n*Routing:* {{ $('Webhook').item.json.body.analysis.entities.routing }}",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        -3680,
+        2960
+      ],
+      "id": "d737f891-f5ed-446b-afc0-63d87b423c0c",
+      "name": "Tier 2: Slack Alert",
+      "webhookId": "8bccd25b-b02a-439a-a7ed-689ece1ee1c9",
+      "credentials": {
+        "slackApi": {
+          "id": "A4HawA8XorXQ0Hpr",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "from": "+16414294864",
+        "to": "+919370811516",
+        "message": "=SoMailer URGENT Tier 3 Alert. Score: {{ $('Webhook').item.json.body.analysis.urgency_score }}%. System: {{ $('Webhook').item.json.body.analysis.entities.affected_system }}. {{ $('Webhook').item.json.body.analysis.summary }}. Check dashboard immediately.",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        -3904,
+        3152
+      ],
+      "id": "b992ed63-cff6-4945-a3f0-12194cabbdee",
+      "name": "Tier 3: Twilio SMS",
+      "credentials": {
+        "twilioApi": {
+          "id": "Z9quNElMvo3Z6euM",
+          "name": "Twilio account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "project": {
+          "__rl": true,
+          "value": "10001",
+          "mode": "list",
+          "cachedResultName": "Demo"
+        },
+        "issueType": {
+          "__rl": true,
+          "value": "10007",
+          "mode": "list",
+          "cachedResultName": "Bug"
+        },
+        "summary": "=[Tier 3 HIGH] {{ $('Webhook').item.json.body.analysis.entities.issue_type }}: {{ $('Webhook').item.json.body.analysis.summary }}",
+        "additionalFields": {
+          "description": "=Urgency Score: {{ $('Webhook').item.json.body.analysis.urgency_score }}%\nAffected: {{ $('Webhook').item.json.body.analysis.entities.affected_system }}\nRouting: {{ $('Webhook').item.json.body.analysis.entities.routing }}"
+        }
+      },
+      "type": "n8n-nodes-base.jira",
+      "typeVersion": 1,
+      "position": [
+        -3680,
+        3152
+      ],
+      "id": "230969f4-7f67-4cae-9ce4-15be398f17c1",
+      "name": "Tier 3: Jira Bug",
+      "credentials": {
+        "jiraSoftwareCloudApi": {
+          "id": "7Ml59y7ZCt8I2Yvn",
+          "name": "Jira SW Cloud account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "call",
+        "from": "+16414294864",
+        "to": "+919370811516",
+        "message": "=CRITICAL TIER 4 ESCALATION from SoMailer. Urgency score is {{ $('Webhook').item.json.body.analysis.urgency_score }} percent. System affected: {{ $('Webhook').item.json.body.analysis.entities.affected_system }}. Summary: {{ $('Webhook').item.json.body.analysis.summary }}. Immediate action required. Please check your SoMailer dashboard now.",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        -3904,
+        3344
+      ],
+      "id": "7c0a9ee3-97a9-4717-92a8-b082eff9f2d4",
+      "name": "Tier 4: Twilio Call",
+      "credentials": {
+        "twilioApi": {
+          "id": "Z9quNElMvo3Z6euM",
+          "name": "Twilio account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "project": {
+          "__rl": true,
+          "value": "10001",
+          "mode": "list",
+          "cachedResultName": "Demo"
+        },
+        "issueType": {
+          "__rl": true,
+          "value": "10006",
+          "mode": "list",
+          "cachedResultName": "Bug"
+        },
+        "summary": "=[EMERGENCY Tier 4] {{ $('Webhook').item.json.body.analysis.summary }}",
+        "additionalFields": {
+          "description": "=CRITICAL EMERGENCY\n\nUrgency Score: {{ $('Webhook').item.json.body.analysis.urgency_score }}%\nSystem: {{ $('Webhook').item.json.body.analysis.entities.affected_system }}\nError: {{ $('Webhook').item.json.body.analysis.entities.error_code }}\nRouting: {{ $('Webhook').item.json.body.analysis.entities.routing }}\nSender: {{ $('Webhook').item.json.body.mail.sender_mail }}"
+        }
+      },
+      "type": "n8n-nodes-base.jira",
+      "typeVersion": 1,
+      "position": [
+        -3680,
+        3344
+      ],
+      "id": "9eca398a-54b0-45cc-a747-cadb14cbc51a",
+      "name": "Tier 4: Emergency Jira",
+      "credentials": {
+        "jiraSoftwareCloudApi": {
+          "id": "7Ml59y7ZCt8I2Yvn",
+          "name": "Jira SW Cloud account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "C0ASWM6TRK5"
+        },
+        "text": "=<!channel> :fire: *CRITICAL ESCALATION — Tier 4* (Score: {{ $('Webhook').item.json.body.analysis.urgency_score }}%)\n*System:* {{ $('Webhook').item.json.body.analysis.entities.affected_system }}\n*Summary:* {{ $('Webhook').item.json.body.analysis.summary }}\n*Routing:* {{ $('Webhook').item.json.body.analysis.entities.routing }}\n*Error Code:* `{{ $('Webhook').item.json.body.analysis.entities.error_code }}`",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.4,
+      "position": [
+        -3456,
+        3344
+      ],
+      "id": "89d8cfdb-9da5-49e4-9e14-ffb1852f9699",
+      "name": "Tier 4: Slack <!channel>",
+      "webhookId": "903588d5-5041-4bd8-ac5a-b4fd36149746",
+      "credentials": {
+        "slackApi": {
+          "id": "A4HawA8XorXQ0Hpr",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawId = $('Webhook').first().json.body.card_id;\nconst id = parseInt(rawId, 10);\nif (isNaN(id)) throw new Error('card_id must be a numeric integer, got: ' + rawId);\nreturn { id, scheduling_status: 'flagged_low' };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3136,
+        2768
+      ],
+      "id": "48f89135-c3c1-4d6f-b017-48dc9c41e006",
+      "name": "Prepare flagged_low"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawId = $('Webhook').first().json.body.card_id;\nconst id = parseInt(rawId, 10);\nif (isNaN(id)) throw new Error('card_id must be a numeric integer, got: ' + rawId);\nreturn { id, scheduling_status: 'flagged_medium' };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3136,
+        2960
+      ],
+      "id": "b0036f57-528d-43f7-8ddb-59cd88040651",
+      "name": "Prepare flagged_medium"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawId = $('Webhook').first().json.body.card_id;\nconst id = parseInt(rawId, 10);\nif (isNaN(id)) throw new Error('card_id must be a numeric integer, got: ' + rawId);\nreturn { id, scheduling_status: 'flagated_high' };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3136,
+        3152
+      ],
+      "id": "89f440ba-5a9e-49cb-a17c-482d78a24ba9",
+      "name": "Prepare flagated_high"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawId = $('Webhook').first().json.body.card_id;\nconst id = parseInt(rawId, 10);\nif (isNaN(id)) throw new Error('card_id must be a numeric integer, got: ' + rawId);\nreturn { id, scheduling_status: 'critical_escalation' };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3136,
+        3344
+      ],
+      "id": "0cafee41-2c83-44ef-a21d-889cec7eab2d",
+      "name": "Prepare critical"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawId = $('Webhook').first().json.body.card_id;\nconst id = parseInt(rawId, 10);\nif (isNaN(id)) throw new Error('card_id must be a numeric integer, got: ' + rawId);\nreturn { id, scheduling_status: 'resolved' };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3136,
+        2512
+      ],
+      "id": "daa1acf9-0d2e-4174-9e97-0d698ec33a61",
+      "name": "Prepare resolved"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawId = $('Webhook').first().json.body.card_id;\nconst id = parseInt(rawId, 10);\nif (isNaN(id)) throw new Error('card_id must be a numeric integer, got: ' + rawId);\nreturn { id, scheduling_status: 'false_positive' };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -3136,
+        3536
+      ],
+      "id": "3a4acc55-bbd2-4970-a123-9a3b19971cd5",
+      "name": "Prepare false_positive"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "schema": {
+          "__rl": true,
+          "value": "public",
+          "mode": "list",
+          "cachedResultName": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "email_actions",
+          "mode": "list",
+          "cachedResultName": "email_actions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "scheduling_status": "={{ $json.scheduling_status }}",
+            "id": "={{ $json.id }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "scheduling_status",
+              "displayName": "scheduling_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [
+        -2816,
+        3024
+      ],
+      "id": "841270df-048b-4d71-aee9-6975b9472e5e",
+      "name": "Update Postgres",
+      "credentials": {
+        "postgres": {
+          "id": "57onlUbW4pSOWEVy",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -2624,
+        3024
+      ],
+      "id": "c9daeaf1-be8e-41e6-a848-70bc30f59638",
+      "name": "Respond to Webhook"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Status Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Switch": {
+      "main": [
+        [
+          {
+            "node": "Prepare resolved",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Urgency Tier Switch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare false_positive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Urgency Tier Switch": {
+      "main": [
+        [
+          {
+            "node": "Tier 1: Slack #prod-issues",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tier 2: Jira Task",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tier 3: Twilio SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tier 4: Twilio Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 1: Slack #prod-issues": {
+      "main": [
+        [
+          {
+            "node": "Prepare flagged_low",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 2: Jira Task": {
+      "main": [
+        [
+          {
+            "node": "Tier 2: Slack Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 2: Slack Alert": {
+      "main": [
+        [
+          {
+            "node": "Prepare flagged_medium",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 3: Twilio SMS": {
+      "main": [
+        [
+          {
+            "node": "Tier 3: Jira Bug",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 3: Jira Bug": {
+      "main": [
+        [
+          {
+            "node": "Prepare flagated_high",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 4: Twilio Call": {
+      "main": [
+        [
+          {
+            "node": "Tier 4: Emergency Jira",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 4: Emergency Jira": {
+      "main": [
+        [
+          {
+            "node": "Tier 4: Slack <!channel>",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tier 4: Slack <!channel>": {
+      "main": [
+        [
+          {
+            "node": "Prepare critical",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare flagged_low": {
+      "main": [
+        [
+          {
+            "node": "Update Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare flagged_medium": {
+      "main": [
+        [
+          {
+            "node": "Update Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare flagated_high": {
+      "main": [
+        [
+          {
+            "node": "Update Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare critical": {
+      "main": [
+        [
+          {
+            "node": "Update Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare resolved": {
+      "main": [
+        [
+          {
+            "node": "Update Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare false_positive": {
+      "main": [
+        [
+          {
+            "node": "Update Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Postgres": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "a7a2d724-02db-4037-825c-a94d740d888e",
+  "meta": {
+    "instanceId": "8fed0a8d6c2a54f94de28c9ef58c5b89a59fc5e2c0ab498a8df1d24372114ead"
+  },
+  "id": "odGz0asapLJDVJVl",
+  "tags": []
+}
