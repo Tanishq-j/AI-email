@@ -12,17 +12,16 @@ Mount in main.py:
 import os
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from fastapi import APIRouter, HTTPException
-from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 from datetime import datetime
+from app.auth import get_current_user
+from app.database import get_db_connection
 
 router = APIRouter(prefix="/api/v1/monitor", tags=["Escalation Monitor"])
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://user:password@localhost:5432/email_intelligence"
-)
+DATABASE_URL = (os.getenv("DATABASE_URL") or "postgresql://user:password@localhost:5432/email_intelligence")
 
 # ── Response Schema ────────────────────────────────────────────────────────────
 
@@ -54,20 +53,17 @@ def get_readonly_conn():
 # ── Endpoint ───────────────────────────────────────────────────────────────────
 
 @router.get("/escalations", response_model=EscalationsResponse)
-def get_escalations(limit: int = 15):
+def get_escalations(limit: int = 15, current_user: Dict[str, Any] = Depends(get_current_user)):
     """
-    Returns the latest `limit` records from email_actions, ordered by most recent.
-    Extracts urgency_score, summary, subject, sender_email, and classification
-    from the JSONB payload column — the exact fields n8n and the agent write.
-
-    Read-only. Zero side effects.
+    Returns the latest `limit` records from email_actions for the caller's organization, ordered by most recent.
     """
     if limit < 1 or limit > 100:
         raise HTTPException(status_code=400, detail="limit must be between 1 and 100")
 
+    org_id = str(current_user["organization_id"])
     try:
-        conn = get_readonly_conn()
-        cur  = conn.cursor()
+        conn = get_db_connection(org_id)
+        cur = conn.cursor(cursor_factory=RealDictCursor)
         cur.execute(
             """
             SELECT
@@ -87,10 +83,11 @@ def get_escalations(limit: int = 15):
                     payload->'analysis'->>'urgency_score'
                 )                                                 AS urgency_score
             FROM email_actions
+            WHERE organization_id = %s
             ORDER BY id DESC
             LIMIT %s
             """,
-            (limit,)
+            (org_id, limit)
         )
         rows = cur.fetchall()
         cur.close()
@@ -120,10 +117,10 @@ def get_escalations(limit: int = 15):
 
 
 @router.get("/health")
-def monitor_health():
+def monitor_health(current_user: Dict[str, Any] = Depends(get_current_user)):
     """Quick health check — verifies DB connectivity without returning data."""
     try:
-        conn = get_readonly_conn()
+        conn = get_db_connection(str(current_user["organization_id"]))
         conn.close()
         return {"status": "ok", "db": "connected"}
     except Exception as e:
