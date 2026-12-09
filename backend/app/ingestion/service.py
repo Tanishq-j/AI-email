@@ -110,6 +110,12 @@ def process_incoming_email(
         dashboard_data["analysis"]["urgency_score"] = authoritative_urgency
 
     received_at_val = email_payload.get("email_received_at")
+    if isinstance(received_at_val, str) and received_at_val.strip():
+        try:
+            from email.utils import parsedate_to_datetime
+            received_at_val = parsedate_to_datetime(received_at_val.strip())
+        except Exception:
+            pass
 
     # 3. Persist to email_actions table (Idempotent per Spec 03 §5)
     provider_msg_id = email_dict.get("provider_message_id")
