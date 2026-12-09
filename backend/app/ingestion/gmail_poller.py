@@ -351,18 +351,19 @@ async def _execute_poll(
                 continue
 
             msg_data = msg_res.json()
+            headers = msg_data.get("payload", {}).get("headers", [])
+            demo_sender = _extract_header(headers, "X-Maileo-Demo-Sender")
             label_ids = msg_data.get("labelIds", [])
-            # Skip SENT or DRAFT
-            if "SENT" in label_ids or "DRAFT" in label_ids:
+            # Skip SENT or DRAFT unless tagged as simulated demo inbound
+            if ("SENT" in label_ids and not demo_sender) or "DRAFT" in label_ids:
                 continue
 
-            headers = msg_data.get("payload", {}).get("headers", [])
-            sender = _extract_header(headers, "From")
+            sender = demo_sender or _extract_header(headers, "From")
             subject = _extract_header(headers, "Subject")
             date_str = _extract_header(headers, "Date")
 
             # Skip if sender matches connected account email
-            if connected_email and connected_email in sender.lower():
+            if not demo_sender and connected_email and connected_email in sender.lower():
                 continue
 
             body_text = _extract_body_text(msg_data.get("payload", {}))

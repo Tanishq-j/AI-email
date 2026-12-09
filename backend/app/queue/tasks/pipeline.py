@@ -119,18 +119,19 @@ def process_email(self, connection_id: str, gmail_message_id: str):
             logger.error(f"Error fetching message content for {gmail_message_id}: {fetch_err}")
             raise fetch_err
 
+        headers = msg_data.get("payload", {}).get("headers", [])
+        demo_sender = _extract_header(headers, "X-Maileo-Demo-Sender")
         label_ids = msg_data.get("labelIds", [])
-        if "SENT" in label_ids or "DRAFT" in label_ids:
+        if ("SENT" in label_ids and not demo_sender) or "DRAFT" in label_ids:
             logger.info(f"Skipping SENT/DRAFT message {gmail_message_id}")
             _mark_ingested_status(connection_id, gmail_message_id, "done")
             return {"status": "skipped", "reason": "sent_or_draft"}
 
-        headers = msg_data.get("payload", {}).get("headers", [])
-        sender = _extract_header(headers, "From")
+        sender = demo_sender or _extract_header(headers, "From")
         subject = _extract_header(headers, "Subject")
         date_str = _extract_header(headers, "Date")
 
-        if connected_email and connected_email in sender.lower():
+        if not demo_sender and connected_email and connected_email in sender.lower():
             logger.info(f"Skipping self-sent message {gmail_message_id}")
             _mark_ingested_status(connection_id, gmail_message_id, "done")
             return {"status": "skipped", "reason": "self_sent"}
