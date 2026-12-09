@@ -314,6 +314,15 @@ def execute_spec_demo_outbound(session_token: str, req: OutboundRequest):
             if not row:
                 raise HTTPException(status_code=404, detail="Invalid or expired demo session")
             sid, org_id = str(row[0]), str(row[1]) if row[1] else None
+            cur.execute("SELECT id FROM users WHERE organization_id = %s LIMIT 1", (org_id,))
+            u_row = cur.fetchone()
+            demo_user_id = str(u_row[0]) if u_row else None
+            if not demo_user_id:
+                demo_user_id = str(__import__("uuid").uuid4())
+                cur.execute(
+                    "INSERT INTO users (id, organization_id, email, role, status) VALUES (%s, %s, %s, 'member', 'active') ON CONFLICT DO NOTHING",
+                    (demo_user_id, org_id, f"demo-{org_id[:8]}@demo.local"),
+                )
             channel = "email" if req.action in ("send_email", "create_event") else ("slack" if req.action == "post_message" else "jira")
             allowed, catch_all = check_demo_outbound_allowlist(conn, channel, req.target)
             status = "succeeded" if allowed else ("pending" if req.require_approval else "redirected")
@@ -323,10 +332,10 @@ def execute_spec_demo_outbound(session_token: str, req: OutboundRequest):
             item_id = str(__import__("uuid").uuid4())
             cur.execute(
                 """
-                INSERT INTO action_requests (id, organization_id, capability, action, request_type, idempotency_key, status, error_code, demo_session_id)
-                VALUES (%s, %s, %s, %s, 'EXECUTE', %s, %s, %s, %s)
+                INSERT INTO action_requests (id, organization_id, user_id, capability, action, request_type, idempotency_key, status, error_code, demo_session_id)
+                VALUES (%s, %s, %s, %s, %s, 'EXECUTE', %s, %s, %s, %s)
                 """,
-                (item_id, org_id, channel, req.action, f"demo-{item_id}", db_status, err_code, sid),
+                (item_id, org_id, demo_user_id, channel, req.action, f"demo-{item_id}", db_status, err_code, sid),
             )
         conn.commit()
         return {"id": item_id, "status": status, "requested_target": req.target, "effective_target": effective_target}
