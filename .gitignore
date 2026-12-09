@@ -1,0 +1,36 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+deploy/.env.prod
+deploy/.env.prod.*
+!deploy/.env.prod.example
+backend/.env
+
+# Python / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.venv/
+venv/
+
+# FastEmbed local model cache
+backend/.fastembed_cache/
+.fastembed_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+dist/
+
+# Logs & local artifacts
+*.log
+*.bak
+.DS_Store
+Thumbs.db
