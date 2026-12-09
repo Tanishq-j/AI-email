@@ -183,6 +183,8 @@ class DirectExecutor(ActionExecutor):
         req_path = req.http.path
         if base_url.endswith("/calendar/v3") and req_path.startswith("/calendar/v3/"):
             req_path = req_path[len("/calendar/v3"):]
+        elif base_url.endswith("/api") and req_path.startswith("/api/"):
+            req_path = req_path[len("/api"):]
         target_url = f"{base_url}{req_path}"
 
         token = await get_valid_access_token(req.connection_id)
