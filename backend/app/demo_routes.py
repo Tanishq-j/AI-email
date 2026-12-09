@@ -317,14 +317,16 @@ def execute_spec_demo_outbound(session_token: str, req: OutboundRequest):
             channel = "email" if req.action in ("send_email", "create_event") else ("slack" if req.action == "post_message" else "jira")
             allowed, catch_all = check_demo_outbound_allowlist(conn, channel, req.target)
             status = "succeeded" if allowed else ("pending" if req.require_approval else "redirected")
+            db_status = "blocked" if status == "redirected" else status
+            err_code = "DEMO_ALLOWLIST_REDIRECTED" if status == "redirected" else None
             effective_target = req.target if (allowed or req.require_approval) else catch_all
             item_id = str(__import__("uuid").uuid4())
             cur.execute(
                 """
-                INSERT INTO action_requests (id, organization_id, capability, action, request_type, idempotency_key, status, demo_session_id)
-                VALUES (%s, %s, %s, %s, 'EXECUTE', %s, %s, %s)
+                INSERT INTO action_requests (id, organization_id, capability, action, request_type, idempotency_key, status, error_code, demo_session_id)
+                VALUES (%s, %s, %s, %s, 'EXECUTE', %s, %s, %s, %s)
                 """,
-                (item_id, org_id, channel, req.action, f"demo-{item_id}", status, sid),
+                (item_id, org_id, channel, req.action, f"demo-{item_id}", db_status, err_code, sid),
             )
         conn.commit()
         return {"id": item_id, "status": status, "requested_target": req.target, "effective_target": effective_target}

@@ -1,9 +1,12 @@
 """Multi-provider LLM gateway with Redis quota tracking, sticky sessions, and 429 cooldown."""
+import logging
 import os
 import time
 import httpx
 from dataclasses import dataclass
 from typing import Optional, Dict, Any, List
+
+logger = logging.getLogger(__name__)
 
 
 class RateLimitedError(Exception):
@@ -130,7 +133,8 @@ class LLMGateway:
                     (org_id, provider, model, session_id, outcome, latency_ms, pt, ct),
                 )
             self.db_conn.commit()
-        except Exception:
+        except Exception as e:
+            logger.warning("LLMGateway._log_call DB write failed: %s", e)
             self.db_conn.rollback()
 
     def _call(self, cfg: Dict[str, Any], api_key: str, messages: list, system_prompt: str) -> LLMResult:
@@ -213,7 +217,7 @@ class LLMGateway:
             except RateLimitedError as e:
                 latency_ms = int((time.monotonic() - t0) * 1000)
                 self._set_cooldown(p, m, e.retry_after)
-                self._log_call(session_id, p, m, "rate_limited", latency_ms)
+                self._log_call(session_id, p, m, "fallback", latency_ms)
                 last_error = e
             except Exception as e:
                 latency_ms = int((time.monotonic() - t0) * 1000)

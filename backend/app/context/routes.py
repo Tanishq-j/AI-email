@@ -451,10 +451,11 @@ async def slack_events_webhook(request: Request):
         raise HTTPException(status_code=400, detail="Invalid timestamp")
 
     # Verify signature if secret configured
-    if SLACK_SIGNING_SECRET:
+    signing_secret = os.getenv("SLACK_SIGNING_SECRET", "")
+    if signing_secret:
         sig_base = f"v0:{slack_ts}:{raw_body.decode('utf-8', errors='replace')}"
         expected_sig = "v0=" + hmac.new(
-            SLACK_SIGNING_SECRET.encode("utf-8"),
+            signing_secret.encode("utf-8"),
             sig_base.encode("utf-8"),
             hashlib.sha256
         ).hexdigest()
