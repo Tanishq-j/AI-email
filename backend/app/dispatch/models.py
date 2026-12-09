@@ -27,6 +27,7 @@ class ExecutorRequest(BaseModel):
     capability: str
     action: str
     http: HttpInstruction
+    demo_session_id: Optional[str] = None
 
 
 class RawPlatformResponse(BaseModel):

@@ -145,10 +145,31 @@ class DirectExecutor(ActionExecutor):
         # Demo-tenant outbound allowlist guard (before any token/HTTP call)
         if getattr(req, "demo_session_id", None) or os.getenv("DEMO_ALLOWLIST_ENFORCED") == "true":
             json_payload = req.http.json or {}
-            target = json_payload.get("to") or json_payload.get("recipient") or json_payload.get("channel") or json_payload.get("project_key")
-            if target:
-                from app.demo_routes import check_demo_outbound_allowlist
-                allowed, catch_all = check_demo_outbound_allowlist(None, "email" if req.capability == "gmail" else req.capability, str(target))
+            targets = []
+            for k in ("to", "recipient", "channel", "project_key"):
+                if json_payload.get(k):
+                    targets.append(str(json_payload[k]))
+            if not targets and req.capability == "gmail" and json_payload.get("raw"):
+                try:
+                    import base64
+                    from email import message_from_bytes
+                    from email.utils import getaddresses
+                    raw_b = json_payload["raw"]
+                    raw_b += "=" * (-len(raw_b) % 4)
+                    msg = message_from_bytes(base64.urlsafe_b64decode(raw_b.encode("ascii")))
+                    targets.extend(addr for _, addr in getaddresses(msg.get_all("to", []) + msg.get_all("cc", []) + msg.get_all("bcc", [])) if addr)
+                except Exception:
+                    targets.append("__unparseable_raw__")
+            if not targets and req.capability in ("calendar", "google_calendar") and json_payload.get("attendees"):
+                targets.extend(str(a.get("email", "")) for a in json_payload["attendees"] if isinstance(a, dict) and a.get("email"))
+            if not targets and req.capability == "jira":
+                pk = (json_payload.get("fields") or {}).get("project", {}).get("key")
+                if pk:
+                    targets.append(str(pk))
+            from app.demo_routes import check_demo_outbound_allowlist
+            ch = "email" if req.capability in ("gmail", "calendar", "google_calendar") else req.capability
+            for target in targets:
+                allowed, catch_all = check_demo_outbound_allowlist(None, ch, target)
                 if not allowed:
                     logger.warning(f"DEMO_ALLOWLIST_INTERCEPTED request_id={req.request_id} target={target} redirected_to={catch_all}")
                     return RawPlatformResponse(
@@ -159,7 +180,10 @@ class DirectExecutor(ActionExecutor):
                     )
 
         base_url = self._resolve_base_url(req.capability, req.connection_id)
-        target_url = f"{base_url}{req.http.path}"
+        req_path = req.http.path
+        if base_url.endswith("/calendar/v3") and req_path.startswith("/calendar/v3/"):
+            req_path = req_path[len("/calendar/v3"):]
+        target_url = f"{base_url}{req_path}"
 
         token = await get_valid_access_token(req.connection_id)
         headers = {
