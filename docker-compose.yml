@@ -42,7 +42,7 @@ services:
       - PIPELINE_EXECUTION_MODE=queue
       - EXECUTOR_BACKEND=direct
       - EMBEDDER_BACKEND=fastembed
-      - GMAIL_API_BASE_URL=http://host.docker.internal:8088
+      - GMAIL_API_BASE_URL=${GMAIL_API_BASE_URL:-}
       - TOKEN_ENCRYPTION_KEY=2-aW8Y_w3kU4oR7fNqZ4J0eF5xL8vM1pQ6yC3tE9wA4=
       - APP_ENV=development
     depends_on:
@@ -70,7 +70,7 @@ services:
       - PIPELINE_EXECUTION_MODE=queue
       - EXECUTOR_BACKEND=direct
       - EMBEDDER_BACKEND=fastembed
-      - GMAIL_API_BASE_URL=http://host.docker.internal:8088
+      - GMAIL_API_BASE_URL=${GMAIL_API_BASE_URL:-}
       - TOKEN_ENCRYPTION_KEY=2-aW8Y_w3kU4oR7fNqZ4J0eF5xL8vM1pQ6yC3tE9wA4=
       - APP_ENV=development
     depends_on:
@@ -99,7 +99,7 @@ services:
       - PIPELINE_EXECUTION_MODE=queue
       - EXECUTOR_BACKEND=direct
       - EMBEDDER_BACKEND=fastembed
-      - GMAIL_API_BASE_URL=http://host.docker.internal:8088
+      - GMAIL_API_BASE_URL=${GMAIL_API_BASE_URL:-}
       - TOKEN_ENCRYPTION_KEY=2-aW8Y_w3kU4oR7fNqZ4J0eF5xL8vM1pQ6yC3tE9wA4=
       - APP_ENV=development
     depends_on:

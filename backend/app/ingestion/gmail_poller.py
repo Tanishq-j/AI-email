@@ -210,97 +210,106 @@ async def _execute_poll(
 
     processed_count = 0
     try:
-        # If no history_id is stored yet, bootstrap to current profile historyId
+        # If no history_id is stored yet, bootstrap historyId and backfill recent INBOX messages
         if not history_id:
             prof_res = await http_client.get(
                 f"{GMAIL_API_BASE_URL}/gmail/v1/users/me/profile",
                 headers={"Authorization": f"Bearer {token}"}
             )
-            if prof_res.status_code == 200:
-                history_id = prof_res.json().get("historyId")
-                db_conn = get_db_connection()
-                try:
-                    cur = db_conn.cursor()
-                    cur.execute("UPDATE gmail_sync_state SET history_id = %s WHERE connection_id = %s", (history_id, conn_id))
-                    if hasattr(db_conn, "commit"):
-                        db_conn.commit()
-                finally:
-                    db_conn.close()
-            return 0
-
-        # Query history list
-        history_url = f"{GMAIL_API_BASE_URL}/gmail/v1/users/me/history"
-        params = {
-            "startHistoryId": history_id,
-            "historyTypes": "messageAdded",
-            "labelId": "INBOX",
-            "maxResults": 100
-        }
-        res = await http_client.get(history_url, params=params, headers={"Authorization": f"Bearer {token}"})
-
-        if res.status_code == 404:
-            # History ID expired/too old: reset to current profile historyId without backfill (§12.2)
-            logger.warning(f"History ID {history_id} expired for conn {conn_id}. Resetting.")
-            prof_res = await http_client.get(
-                f"{GMAIL_API_BASE_URL}/gmail/v1/users/me/profile",
-                headers={"Authorization": f"Bearer {token}"}
-            )
-            if prof_res.status_code == 200:
-                new_hist = prof_res.json().get("historyId")
-                db_conn = get_db_connection()
-                try:
-                    cur = db_conn.cursor()
-                    cur.execute("UPDATE gmail_sync_state SET history_id = %s, last_error = 'history_id_reset' WHERE connection_id = %s", (new_hist, conn_id))
-                    if hasattr(db_conn, "commit"):
-                        db_conn.commit()
-                finally:
-                    db_conn.close()
-            return 0
-
-        if res.status_code == 401:
-            token = await get_valid_access_token(conn_id, force=True)
-            res = await http_client.get(history_url, params=params, headers={"Authorization": f"Bearer {token}"})
-
-        if res.status_code != 200:
-            logger.warning(f"Gmail history query returned {res.status_code} for conn {conn_id}")
+            if prof_res.status_code != 200:
+                return 0
+            history_id = prof_res.json().get("historyId")
             db_conn = get_db_connection()
             try:
                 cur = db_conn.cursor()
-                cur.execute("""
-                    UPDATE gmail_sync_state
-                    SET consecutive_failures = consecutive_failures + 1,
-                        last_error = %s, last_polled_at = now()
-                    WHERE connection_id = %s
-                    RETURNING consecutive_failures
-                """, (f"HTTP {res.status_code}", conn_id))
-                row = cur.fetchone()
-                if row and row[0] >= 10:
-                    cur.execute("""
-                        UPDATE platform_connections
-                        SET status = 'error', status_detail = 'Exceeded 10 consecutive poll failures'
-                        WHERE id = %s
-                    """, (conn_id,))
+                cur.execute("UPDATE gmail_sync_state SET history_id = %s WHERE connection_id = %s", (history_id, conn_id))
                 if hasattr(db_conn, "commit"):
                     db_conn.commit()
             finally:
                 db_conn.close()
-            return 0
 
-        hist_data = res.json()
-        latest_history_id = hist_data.get("historyId", history_id)
-        history_records = hist_data.get("history", [])
+            backfill_limit = int(os.getenv("GMAIL_INITIAL_BACKFILL_MAX") or "100")
+            list_res = await http_client.get(
+                f"{GMAIL_API_BASE_URL}/gmail/v1/users/me/messages",
+                params={"labelIds": "INBOX", "maxResults": backfill_limit},
+                headers={"Authorization": f"Bearer {token}"}
+            )
+            latest_history_id = history_id
+            message_ids = [m["id"] for m in list_res.json().get("messages", []) if m.get("id")] if list_res.status_code == 200 else []
+        else:
+            # Query history list
+            history_url = f"{GMAIL_API_BASE_URL}/gmail/v1/users/me/history"
+            params = {
+                "startHistoryId": history_id,
+                "historyTypes": "messageAdded",
+                "labelId": "INBOX",
+                "maxResults": 100
+            }
+            res = await http_client.get(history_url, params=params, headers={"Authorization": f"Bearer {token}"})
 
-        # Collect unique message IDs added
-        message_ids = []
-        for record in history_records:
-            for item in record.get("messagesAdded", []):
-                msg = item.get("message", {})
-                mid = msg.get("id")
-                if mid and mid not in message_ids:
-                    message_ids.append(mid)
+            if res.status_code == 404:
+                # History ID expired/too old: reset to current profile historyId without backfill (§12.2)
+                logger.warning(f"History ID {history_id} expired for conn {conn_id}. Resetting.")
+                prof_res = await http_client.get(
+                    f"{GMAIL_API_BASE_URL}/gmail/v1/users/me/profile",
+                    headers={"Authorization": f"Bearer {token}"}
+                )
+                if prof_res.status_code == 200:
+                    new_hist = prof_res.json().get("historyId")
+                    db_conn = get_db_connection()
+                    try:
+                        cur = db_conn.cursor()
+                        cur.execute("UPDATE gmail_sync_state SET history_id = %s, last_error = 'history_id_reset' WHERE connection_id = %s", (new_hist, conn_id))
+                        if hasattr(db_conn, "commit"):
+                            db_conn.commit()
+                    finally:
+                        db_conn.close()
+                return 0
 
-        # Cap messages per cycle
-        message_ids = message_ids[:max_messages]
+            if res.status_code == 401:
+                token = await get_valid_access_token(conn_id, force=True)
+                res = await http_client.get(history_url, params=params, headers={"Authorization": f"Bearer {token}"})
+
+            if res.status_code != 200:
+                logger.warning(f"Gmail history query returned {res.status_code} for conn {conn_id}")
+                db_conn = get_db_connection()
+                try:
+                    cur = db_conn.cursor()
+                    cur.execute("""
+                        UPDATE gmail_sync_state
+                        SET consecutive_failures = consecutive_failures + 1,
+                            last_error = %s, last_polled_at = now()
+                        WHERE connection_id = %s
+                        RETURNING consecutive_failures
+                    """, (f"HTTP {res.status_code}", conn_id))
+                    row = cur.fetchone()
+                    if row and row[0] >= 10:
+                        cur.execute("""
+                            UPDATE platform_connections
+                            SET status = 'error', status_detail = 'Exceeded 10 consecutive poll failures'
+                            WHERE id = %s
+                        """, (conn_id,))
+                    if hasattr(db_conn, "commit"):
+                        db_conn.commit()
+                finally:
+                    db_conn.close()
+                return 0
+
+            hist_data = res.json()
+            latest_history_id = hist_data.get("historyId", history_id)
+            history_records = hist_data.get("history", [])
+
+            # Collect unique message IDs added
+            message_ids = []
+            for record in history_records:
+                for item in record.get("messagesAdded", []):
+                    msg = item.get("message", {})
+                    mid = msg.get("id")
+                    if mid and mid not in message_ids:
+                        message_ids.append(mid)
+
+            # Cap messages per cycle
+            message_ids = message_ids[:max_messages]
 
         for mid in message_ids:
             # Check and insert into ingested_messages atomically
