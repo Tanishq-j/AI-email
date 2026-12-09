@@ -6,7 +6,7 @@ from psycopg2 import OperationalError
 # The prompt mentioned: (Host: db, DB: postgres, User: postgres, Pass: password) for n8n,
 # but our local exposure was 5432 to localhost. Let's use the local mapping.
 # The user's docker-compose has POSTGRES_USER: user, POSTGRES_PASSWORD: password, POSTGRES_DB: email_intelligence
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://user:password@localhost:5432/email_intelligence")
+DATABASE_URL = (os.getenv("DATABASE_URL") or "postgresql://user:password@localhost:5432/email_intelligence")
 
 # Fallback to postgres/password/postgres if email_intelligence is missing or the user restarted container differently.
 FALLBACK_URL = "postgresql://postgres:password@localhost:5432/postgres"

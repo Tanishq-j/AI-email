@@ -37,9 +37,10 @@ def process_identity(state: GraphState) -> Dict[str, Any]:
     signature_type = "Student" if is_edu else "Developer"
     
     # Custom signatures
+    user_name = state.get('user_info', {}).get('name') or 'User'
     signatures = {
-        "Student": f"Best regards,\n{state.get('user_info', {}).get('name', 'Tanishq')}\nComputer Science Candidate",
-        "Developer": f"Regards,\n{state.get('user_info', {}).get('name', 'Tanishq')}\nFull-Stack AI Engineer | SoMailer Dev"
+        "Student": f"Best regards,\n{user_name}\nComputer Science Candidate",
+        "Developer": f"Regards,\n{user_name}\nFull-Stack AI Engineer | Maileo User"
     }
     
     user_info['signature'] = signatures.get(signature_type)

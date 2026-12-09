@@ -1,69 +1,57 @@
+"""
+Researcher Agent Node (Spec 04 §9.10)
+=====================================
+
+Performs unified RAG context retrieval across Gmail, Slack, Jira, and uploads
+using app.context.retrieval.retrieve_context.
+"""
+
 from typing import Dict, Any
 from app.agent_state import GraphState
-import os
-import psycopg2
-from sentence_transformers import SentenceTransformer
+from app.context.retrieval import retrieve_context
 
-# Load the model once globally for performance
-try:
-    embedder = SentenceTransformer('all-MiniLM-L6-v2')
-except Exception as e:
-    embedder = None
-    print(f"[Researcher] Warning: Could not load SentenceTransformer: {e}")
 
 def process_research(state: GraphState) -> Dict[str, Any]:
-    """Researcher Node: Fetches RAG context from the active pgvector database."""
+    """Researcher Node: Fetches cross-source context using unified retrieval."""
     category = state.get("category", "")
     email_data = state.get("email_data", {})
-    
-    # We only research for specific classifications
+    org_id = state.get("organization_id") or email_data.get("organization_id")
+    user_id = state.get("user_id") or email_data.get("user_id")
+
+    # Only research for classifications that benefit from external context
     if category not in ["Scheduling", "Action_Required", "Urgent_Fire"]:
-        return {"context": []}
-        
-    if embedder is None:
-        return {"context": ["System Offline: Vector Embeddings unavailable."]}
-    
-    DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://user:password@localhost:5432/email_intelligence")
-    
-    context_results = []
-    
+        return {
+            "context": [],
+            "context_refs": [],
+            "context_status": "none"
+        }
+
+    search_query = f"{email_data.get('subject', '')} {email_data.get('body', '')}".strip()
+    if not search_query:
+        return {
+            "context": [],
+            "context_refs": [],
+            "context_status": "none"
+        }
+
     try:
-        # Create a semantic query using the subject and body
-        search_query = f"{email_data.get('subject', '')} {email_data.get('body', '')}"
-        
-        # Determine the embedding array
-        query_embedding = embedder.encode(search_query).tolist()
-        
-        conn = psycopg2.connect(DATABASE_URL)
-        cursor = conn.cursor()
-        
-        # Use PGVector Cosine Distance Operator `<=>` to find identical contexts
-        # Limit to the top 2 highly relevant policies
-        cursor.execute(
-            """
-            SELECT content, 1 - (embedding <=> %s::vector) AS similarity 
-            FROM knowledge_base 
-            ORDER BY embedding <=> %s::vector
-            LIMIT 2;
-            """,
-            (str(query_embedding), str(query_embedding))
+        res = retrieve_context(
+            org_id=str(org_id) if org_id else "",
+            acting_user_id=str(user_id) if user_id else None,
+            query_text=search_query,
+            k=6
         )
-        
-        results = cursor.fetchall()
-        for row in results:
-            content, similarity = row
-            # Only keep results with reasonable similarity
-            context_results.append(f"[Score: {similarity:.2f}] {content}")
-            
-        print(f"[Researcher] Successfully pulled {len(context_results)} RAG chunks.")
-        
-        cursor.close()
-        conn.close()
+
+        return {
+            "context": [res.context_str] if res.context_str else [],
+            "context_refs": res.context_refs,
+            "context_status": res.status,
+            "context_citations": res.citations
+        }
+
     except Exception as e:
-        print(f"[Researcher] Error during vector retrieval: {e}")
-        # Fallback in case of database failures
-        context_results = [
-            f"Fallback Active: Could not reach pgvector store. Error: {str(e)[:50]}"
-        ]
-        
-    return {"context": context_results}
+        return {
+            "context": [],
+            "context_refs": [],
+            "context_status": "unavailable"
+        }

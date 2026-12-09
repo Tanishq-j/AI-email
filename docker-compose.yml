@@ -6,19 +6,108 @@ services:
       POSTGRES_PASSWORD: password
       POSTGRES_DB: email_intelligence
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
+    command: redis-server --maxmemory 150mb --maxmemory-policy noeviction --appendonly yes --appendfsync everysec
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./backend:/app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - DATABASE_URL=postgresql://user:password@db:5432/email_intelligence
+      - SYSTEM_DATABASE_URL=postgresql://maileo_system:maileo_system_secret@db:5432/email_intelligence
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - REDIS_URL=redis://redis:6379/0
+      - QUEUE_ENABLED=true
+      - PIPELINE_EXECUTION_MODE=queue
+      - EXECUTOR_BACKEND=direct
+      - EMBEDDER_BACKEND=fastembed
+      - GMAIL_API_BASE_URL=http://host.docker.internal:8088
+      - TOKEN_ENCRYPTION_KEY=2-aW8Y_w3kU4oR7fNqZ4J0eF5xL8vM1pQ6yC3tE9wA4=
+      - APP_ENV=development
+    depends_on:
+      - db
+      - redis
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: celery -A app.queue.celery_app worker -l info -Q critical,actions,pipeline,ingest,maintenance --concurrency=1 --prefetch-multiplier=1 --max-tasks-per-child=50 --max-memory-per-child=380000 --time-limit=600 --soft-time-limit=540
+    env_file:
+      - .env
+    volumes:
+      - ./backend:/app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - DATABASE_URL=postgresql://user:password@db:5432/email_intelligence
+      - SYSTEM_DATABASE_URL=postgresql://maileo_system:maileo_system_secret@db:5432/email_intelligence
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - REDIS_URL=redis://redis:6379/0
+      - QUEUE_ENABLED=true
+      - PIPELINE_EXECUTION_MODE=queue
+      - EXECUTOR_BACKEND=direct
+      - EMBEDDER_BACKEND=fastembed
+      - GMAIL_API_BASE_URL=http://host.docker.internal:8088
+      - TOKEN_ENCRYPTION_KEY=2-aW8Y_w3kU4oR7fNqZ4J0eF5xL8vM1pQ6yC3tE9wA4=
+      - APP_ENV=development
+    depends_on:
+      - db
+      - redis
+    restart: unless-stopped
+
+  beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: celery -A app.queue.celery_app beat --schedule=/data/celerybeat-schedule
+    env_file:
+      - .env
+    volumes:
+      - ./backend:/app
+      - beat_data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - DATABASE_URL=postgresql://user:password@db:5432/email_intelligence
+      - SYSTEM_DATABASE_URL=postgresql://maileo_system:maileo_system_secret@db:5432/email_intelligence
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - REDIS_URL=redis://redis:6379/0
+      - QUEUE_ENABLED=true
+      - PIPELINE_EXECUTION_MODE=queue
+      - EXECUTOR_BACKEND=direct
+      - EMBEDDER_BACKEND=fastembed
+      - GMAIL_API_BASE_URL=http://host.docker.internal:8088
+      - TOKEN_ENCRYPTION_KEY=2-aW8Y_w3kU4oR7fNqZ4J0eF5xL8vM1pQ6yC3tE9wA4=
+      - APP_ENV=development
+    depends_on:
+      - db
+      - redis
     restart: unless-stopped
 
 volumes:
   postgres_data:
   redis_data:
+  beat_data:
