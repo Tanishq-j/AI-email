@@ -1,0 +1,117 @@
+{
+  "connections": {
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Respond to Webhook",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "HTTP Request",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "name": "__WORKFLOW_NAME__",
+  "nodes": [
+    {
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__INTERNAL_AUTH_CRED_ID__",
+          "name": "Internal Webhook Secret"
+        }
+      },
+      "id": "node-webhook",
+      "name": "Webhook",
+      "parameters": {
+        "authentication": "headerAuth",
+        "httpMethod": "POST",
+        "options": {},
+        "path": "__WEBHOOK_PATH__",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        240,
+        300
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2
+    },
+    {
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "__CREDENTIAL_ID__",
+          "name": "Provider Credential"
+        }
+      },
+      "id": "node-http",
+      "name": "HTTP Request",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "jsonBody": "={{ JSON.stringify($json.body.http.json || {}) }}",
+        "method": "={{ $json.body.http.method }}",
+        "options": {
+          "neverError": true,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true
+            }
+          },
+          "timeout": 30000
+        },
+        "queryParameters": {
+          "parameters": []
+        },
+        "sendBody": "={{ Boolean($json.body.http.json) }}",
+        "sendHeaders": false,
+        "sendQuery": "={{ Boolean($json.body.http.query && Object.keys($json.body.http.query).length > 0) }}",
+        "specifyBody": "json",
+        "url": "=https://slack.com{{ $json.body.http.path }}"
+      },
+      "position": [
+        480,
+        300
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2
+    },
+    {
+      "id": "node-respond",
+      "name": "Respond to Webhook",
+      "parameters": {
+        "options": {},
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ contract_version: '1.1', request_id: $node['Webhook'].json.body.request_id, platform_status: $json.statusCode || 200, platform_headers: { 'retry-after': ($json.headers && $json.headers['retry-after']) ? $json.headers['retry-after'] : null }, platform_body: $json.body }) }}"
+      },
+      "position": [
+        720,
+        300
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  }
+}

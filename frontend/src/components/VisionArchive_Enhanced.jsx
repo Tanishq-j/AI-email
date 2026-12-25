@@ -47,7 +47,7 @@ function getIcon(docType = '') {
   return FileText;
 }
 
-function VisionCard({ email }) {
+function VisionCard({ email, onSelect }) {
   const visionData = email.vision_data;
   
   if (!visionData) {
@@ -60,21 +60,17 @@ function VisionCard({ email }) {
   return (
     <motion.div
       variants={item}
-      className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-5 flex flex-col hover:border-[var(--primary)] hover:shadow-sm transition-all duration-200 group relative"
+      onClick={() => onSelect?.(email)}
+      className="bg-[var(--surface)] border border-[var(--border)] rounded-lg p-5 flex flex-col hover:border-[var(--primary)] transition-colors duration-150 group relative cursor-pointer"
     >
       {/* Header Label */}
-      <div className="flex items-center gap-2 mb-4">
-        <div className="w-8 h-8 rounded bg-[var(--surface2)] flex items-center justify-center text-[var(--primary)] border border-[var(--border)] group-hover:border-[var(--primary)] transition-colors">
+      <div className="flex items-center gap-2.5 mb-3">
+        <div className="w-8 h-8 rounded bg-[var(--surface2)] flex items-center justify-center text-[var(--primary)] border border-[var(--border)]">
           <Icon size={16} />
         </div>
-        <div className="flex flex-col">
-          <span className="text-[10px] uppercase font-bold tracking-wider text-[var(--text-3)]">
-            Intelligence
-          </span>
-          <span className="text-[11px] font-semibold text-[var(--text-2)] uppercase">
-            {visionData.type || 'Document'}
-          </span>
-        </div>
+        <span className="text-xs font-semibold text-[var(--text-2)] truncate">
+          {visionData.type || 'Document'}
+        </span>
       </div>
 
       {/* Subject */}
@@ -92,11 +88,7 @@ function VisionCard({ email }) {
       {/* Key Points Section */}
       {visionData.intelligence && visionData.intelligence.length > 0 && (
         <div className="mb-4">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="h-[1px] flex-1 bg-[var(--border)]"></div>
-            <h4 className="text-[9px] font-bold uppercase tracking-widest text-[var(--text-3)]">Extraction</h4>
-            <div className="h-[1px] flex-1 bg-[var(--border)]"></div>
-          </div>
+          <h4 className="text-xs font-semibold text-[var(--text-3)] mb-2">Extracted Points</h4>
           <ul className="space-y-1.5">
             {visionData.intelligence.slice(0, 3).map((pt, idx) => {
               const cleanedPt = cleanVisionText(pt);
@@ -130,9 +122,9 @@ function VisionCard({ email }) {
 
       {/* Action Block */}
       {visionData.action && (
-        <div className="bg-[var(--surface2)]/40 rounded p-2.5 mb-4 border-l-2 border-[var(--primary)] group-hover:bg-[var(--surface2)] transition-colors">
-          <p className="text-[11px] text-[var(--text-2)] leading-relaxed font-medium">
-            <span className="text-[9px] uppercase font-bold text-[var(--primary)] block mb-0.5">Next Action</span>
+        <div className="bg-[var(--surface2)]/40 rounded p-2.5 mb-4 border-l-2 border-[var(--primary)] transition-colors">
+          <p className="text-[11.5px] text-[var(--text-2)] leading-relaxed font-medium">
+            <span className="text-[11px] font-semibold text-[var(--primary)] block mb-0.5">Next Action</span>
             {cleanVisionText(visionData.action)}
           </p>
         </div>
@@ -141,14 +133,14 @@ function VisionCard({ email }) {
       {/* Footer */}
       <div className="mt-auto pt-3 border-t border-[var(--border)] flex items-center justify-between">
         <div className="flex flex-col gap-0.5 max-w-[80%]">
-          <span className="text-[10px] font-semibold text-[var(--text-2)] truncate">
+          <span className="text-[11px] font-semibold text-[var(--text-2)] truncate">
             {email.sender_email}
           </span>
-          <span className="text-[9px] text-[var(--text-3)]">
+          <span className="text-[10px] text-[var(--text-3)]">
             {email.timestamp ? new Date(email.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Pending'}
           </span>
         </div>
-        <ChevronRight size={13} className="text-[var(--text-3)] group-hover:text-[var(--primary)] group-hover:translate-x-0.5 transition-all" />
+        <ChevronRight size={14} className="text-[var(--text-3)] group-hover:text-[var(--primary)] transition-colors" />
       </div>
     </motion.div>
   );
@@ -156,6 +148,7 @@ function VisionCard({ email }) {
 
 export default function VisionArchive() {
   const { emails, loading } = useEmails();
+  const [selectedDoc, setSelectedDoc] = React.useState(null);
 
   // Deduplication logic: More aggressive by stripping boilerplate before comparing
   const getDeduplicatedEmails = (all) => {
@@ -192,14 +185,10 @@ export default function VisionArchive() {
 
   return (
     <div className="p-8 max-w-7xl mx-auto">
-      <header className="mb-10">
-        <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-[var(--primary-bg)] text-[var(--primary)] text-[9px] font-bold uppercase tracking-widest mb-3 border border-[var(--primary)]/10">
-          <span className="w-1.5 h-1.5 bg-[var(--primary)] rounded-full animate-pulse"></span>
-          Vision Pipeline Hub
-        </div>
+      <header className="mb-8">
         <h1 className="text-2xl font-bold text-[var(--text)] tracking-tight">Vision Archive</h1>
         <p className="text-[13px] text-[var(--text-3)] mt-1.5 max-w-2xl leading-relaxed">
-          Centralized visual intelligence repository. Technical specifications, blueprints, and invoices are automatically indexed with structured key extraction.
+          Parsed PDFs, invoices, specifications, and image attachments indexed from incoming emails.
         </p>
       </header>
 
@@ -221,9 +210,60 @@ export default function VisionArchive() {
           animate="show"
         >
           {visionEmails.map((email) => (
-            <VisionCard key={email.id} email={email} />
+            <VisionCard key={email.id} email={email} onSelect={setSelectedDoc} />
           ))}
         </motion.div>
+      )}
+
+      {selectedDoc && (
+        <div
+          className="fixed inset-0 z-[1500] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setSelectedDoc(null)}
+        >
+          <div
+            className="bg-[var(--surface)] border border-[var(--border)] rounded-lg max-w-2xl w-full max-h-[85vh] overflow-y-auto p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--border)] mb-4">
+              <div className="min-w-0">
+                <span className="text-xs font-semibold text-[var(--primary)]">
+                  {selectedDoc.vision_data?.type || 'Document'}
+                </span>
+                <h2 className="text-base font-bold text-[var(--text)] mt-0.5">
+                  {cleanVisionText(selectedDoc.subject) || 'Document Analysis'}
+                </h2>
+                <p className="text-xs text-[var(--text-3)] mt-1">{selectedDoc.sender_email}</p>
+              </div>
+              <button
+                onClick={() => setSelectedDoc(null)}
+                className="px-2.5 py-1 text-xs font-medium rounded border border-[var(--border)] text-[var(--text-2)] hover:bg-[var(--surface2)]"
+              >
+                Close
+              </button>
+            </div>
+            <div className="space-y-4">
+              {selectedDoc.vision_data?.intelligence?.length > 0 && (
+                <div>
+                  <h3 className="text-xs font-semibold text-[var(--text-2)] mb-2">Extracted Points</h3>
+                  <ul className="space-y-1.5 text-xs text-[var(--text-2)]">
+                    {selectedDoc.vision_data.intelligence.map((pt, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <CheckCircle2 size={13} className="text-[var(--primary)] mt-0.5 shrink-0" />
+                        <span>{cleanVisionText(pt)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <div>
+                <h3 className="text-xs font-semibold text-[var(--text-2)] mb-2">Full Attachment Text</h3>
+                <pre className="bg-[var(--surface2)] border border-[var(--border)] rounded-lg p-3 text-xs text-[var(--text-2)] whitespace-pre-wrap font-sans leading-relaxed">
+                  {selectedDoc.attachment_analysis}
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

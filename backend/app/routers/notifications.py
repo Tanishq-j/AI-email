@@ -11,10 +11,14 @@ Provides endpoints for:
 """
 
 import os
+import json
+import uuid
+import hmac
 import secrets
 import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
+from uuid import UUID
 from pydantic import BaseModel, Field
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -101,7 +105,9 @@ def list_contacts(current_user: Dict[str, Any] = Depends(get_current_user)):
             val = ""
             try:
                 decrypted = decrypt_token(r["value_enc"])
-                if r["type"] == "phone":
+                if not decrypted:
+                    val = "[Encrypted]"
+                elif r["type"] == "phone":
                     val = decrypted[:3] + "****" + decrypted[-3:] if len(decrypted) >= 6 else "***"
                 elif r["type"] == "telegram":
                     val = f"Chat ID: {decrypted[:3]}***"
@@ -161,7 +167,7 @@ async def add_contact(req: AddContactRequest, current_user: Dict[str, Any] = Dep
         conn.commit()
 
         # Handle verification initiation
-        extra = {}
+        extra: Dict[str, Any] = {}
         if req.type == "phone":
             code = f"{secrets.randbelow(900000) + 100000}"
             r = get_redis_client()
@@ -169,7 +175,8 @@ async def add_contact(req: AddContactRequest, current_user: Dict[str, Any] = Dep
                 r.set(f"verify:phone:{user_id}:{c_id}", code, ex=600)  # 10 min TTL
             extra["verification_required"] = True
             extra["message"] = "Verification code generated (valid 10 minutes)."
-            extra["code_preview"] = code  # Exposed in dev/test only
+            if (os.getenv("APP_ENV") or "").strip().lower() != "production":
+                extra["code_preview"] = code  # Exposed in dev/test only
 
         elif req.type == "telegram":
             link_token = secrets.token_urlsafe(16)
@@ -370,12 +377,13 @@ def list_alerts(limit: int = 20, current_user: Dict[str, Any] = Depends(get_curr
 
 
 @router.post("/notifications/alerts/{alert_id}/acknowledge")
-def acknowledge_alert_endpoint(alert_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
+def acknowledge_alert_endpoint(alert_id: UUID, current_user: Dict[str, Any] = Depends(get_current_user)):
     user_id = str(current_user["user_id"])
-    acked = acknowledge_alert(alert_id, user_id, acked_via="in_app")
+    alert_id_str = str(alert_id)
+    acked = acknowledge_alert(alert_id_str, user_id, acked_via="in_app")
     if not acked:
         raise HTTPException(status_code=404, detail="Alert not found or already acknowledged")
-    return {"acknowledged": True, "alert_id": alert_id}
+    return {"acknowledged": True, "alert_id": alert_id_str}
 
 
 @router.post("/notifications/test-alert")
@@ -403,7 +411,13 @@ async def telegram_webhook(
     x_telegram_bot_api_secret_token: Optional[str] = Header(None)
 ):
     """Handles incoming Telegram bot callbacks and deep-link /start tokens."""
-    if path_secret != TELEGRAM_PATH_SECRET:
+    if not TELEGRAM_PATH_SECRET:
+        if (os.getenv("APP_ENV") or "").strip().lower() == "production":
+            raise HTTPException(status_code=503, detail="Telegram webhook secret not configured")
+    elif not hmac.compare_digest(path_secret, TELEGRAM_PATH_SECRET):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    tg_header_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET_TOKEN", "")
+    if tg_header_secret and not hmac.compare_digest(x_telegram_bot_api_secret_token or "", tg_header_secret):
         raise HTTPException(status_code=403, detail="Forbidden")
 
     body = await req.json()

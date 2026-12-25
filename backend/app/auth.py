@@ -23,6 +23,10 @@ from app.database import get_db_connection, get_system_connection, set_current_t
 
 # Configuration
 SECRET_KEY = (os.getenv("JWT_SECRET_KEY") or "your-secret-key-change-in-production")
+if (os.getenv("APP_ENV") or "").strip().lower() == "production":
+    _jwt_secret = os.getenv("JWT_SECRET_KEY") or ""
+    if len(_jwt_secret) < 32 or _jwt_secret == "your-secret-key-change-in-production":
+        raise RuntimeError("JWT_SECRET_KEY must be set to at least 32 characters in production")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 30
@@ -31,12 +35,6 @@ PENDING_TOKEN_EXPIRE_HOURS = 24
 DATABASE_URL = (os.getenv("DATABASE_URL") or "postgresql://user:password@127.0.0.1:5432/email_intelligence")
 
 security = HTTPBearer(auto_error=False)
-
-
-def get_db_connection():
-    """Helper to get a database connection using current DATABASE_URL."""
-    current_url = (os.getenv("DATABASE_URL") or DATABASE_URL)
-    return psycopg2.connect(current_url)
 
 
 def create_access_token(data: Dict[str, Any]) -> str:

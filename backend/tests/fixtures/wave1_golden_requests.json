@@ -1,0 +1,112 @@
+{
+  "send_email": {
+    "capability": "gmail",
+    "method": "POST",
+    "path": "/gmail/v1/users/me/messages/send",
+    "auth_shape": "Bearer <token>",
+    "body": {
+      "raw": "RnJvbTogYUBiLmNvbQpUbzogY0BkLmNvbQpTdWJqZWN0OiBIaQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9InV0Zi04IgpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiA3Yml0Ck1JTUUtVmVyc2lvbjogMS4wCgpCb2R5Cg"
+    }
+  },
+  "freebusy_query": {
+    "capability": "google_calendar",
+    "method": "POST",
+    "path": "/calendar/v3/freeBusy",
+    "auth_shape": "Bearer <token>",
+    "body": {
+      "timeMin": "2026-12-01T00:00:00Z",
+      "timeMax": "2026-12-01T23:59:59Z",
+      "timeZone": "UTC",
+      "items": [
+        {
+          "id": "primary"
+        }
+      ]
+    }
+  },
+  "create_event": {
+    "capability": "google_calendar",
+    "method": "POST",
+    "path": "/calendar/v3/calendars/primary/events?sendUpdates=all",
+    "auth_shape": "Bearer <token>",
+    "body": {
+      "id": "ng7188clpcjqc4jq54k3s36dvct52h4t",
+      "summary": "Sync",
+      "description": "",
+      "start": {
+        "dateTime": "2026-12-01T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "end": {
+        "dateTime": "2026-12-01T10:30:00Z",
+        "timeZone": "UTC"
+      }
+    }
+  },
+  "post_message": {
+    "capability": "slack",
+    "method": "POST",
+    "path": "/api/chat.postMessage",
+    "auth_shape": "Bearer <token>",
+    "body": {
+      "channel": "C123",
+      "text": "Hello",
+      "unfurl_links": false
+    }
+  },
+  "create_issue": {
+    "capability": "jira",
+    "method": "POST",
+    "path": "/rest/api/3/issue",
+    "auth_shape": "Bearer <token>",
+    "body": {
+      "fields": {
+        "project": {
+          "key": "ENG"
+        },
+        "summary": "Bug",
+        "description": {
+          "version": 1,
+          "type": "doc",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Fix it"
+                }
+              ]
+            }
+          ]
+        },
+        "issuetype": {
+          "name": "Task"
+        }
+      }
+    }
+  },
+  "add_comment": {
+    "capability": "jira",
+    "method": "POST",
+    "path": "/rest/api/3/issue/ENG-1/comment",
+    "auth_shape": "Bearer <token>",
+    "body": {
+      "body": {
+        "version": 1,
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "Looking into it"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

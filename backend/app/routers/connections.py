@@ -18,7 +18,7 @@ from typing import Dict, Any, Optional, List
 import httpx
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -37,7 +37,6 @@ from app.connections.resolver import (
     get_org_connections_enabled,
     ORG_LEVEL_CONNECTIONS_ENABLED,
 )
-from app.n8n.client import N8nClient
 
 router = APIRouter(prefix="/api/v1", tags=["connections"])
 
@@ -612,25 +611,11 @@ async def disconnect_connection(
     except Exception as e:
         print(f"Warning: Best effort revocation failed: {e}")
 
-    # 2. Delete n8n workflows and credential
-    n8n_client = N8nClient()
+    # 2. Cleanup local DB records
     db_conn = get_db_connection()
     try:
         cur = db_conn.cursor(cursor_factory=RealDictCursor)
-        cur.execute("SELECT n8n_workflow_id FROM provisioned_workflows WHERE connection_id = %s", (id,))
-        for pw in cur.fetchall():
-            try:
-                n8n_client.deactivate_workflow(pw["n8n_workflow_id"])
-                n8n_client.delete_workflow(pw["n8n_workflow_id"])
-            except Exception:
-                pass
         cur.execute("DELETE FROM provisioned_workflows WHERE connection_id = %s", (id,))
-
-        if conn_dict.get("n8n_credential_id"):
-            try:
-                n8n_client.delete_credential(conn_dict["n8n_credential_id"])
-            except Exception:
-                pass
 
         # 3. Null tokens, revoke, cleanup sync state, block pending actions
         cur.execute("""
@@ -685,9 +670,14 @@ async def retry_provisioning(
 
 # ── 5b. POST /connections/{id}/test (Spec 02 §8.8, §14) ────────────────────
 
+class ConnectionTestRequest(BaseModel):
+    channel_id: Optional[str] = None
+
+
 @router.post("/connections/{id}/test")
 async def test_connection(
     id: str,
+    body: Optional[ConnectionTestRequest] = Body(default=None),
     current_user: Dict[str, Any] = Depends(get_current_user)
 ):
     """
@@ -720,6 +710,21 @@ async def test_connection(
                 return {"success": True, "platform": "google", "message": f"Connected as {user_info.get('email', 'Google Account')}"}
 
             elif platform == "slack":
+                channel_id = body.channel_id if body and body.channel_id else None
+                if channel_id:
+                    post_res = await client.post(
+                        "https://slack.com/api/chat.postMessage",
+                        headers={"Authorization": f"Bearer {token}"},
+                        json={
+                            "channel": channel_id,
+                            "text": "Maileo Test Alert: Slack escalation delivery is configured and working."
+                        }
+                    )
+                    post_data = post_res.json()
+                    if not post_data.get("ok"):
+                        raise HTTPException(status_code=400, detail=f"Slack chat.postMessage failed: {post_data.get('error')}")
+                    return {"success": True, "platform": "slack", "channel": channel_id, "ts": post_data.get("ts"), "message": "Test alert delivered to Slack channel."}
+
                 res = await client.get(
                     "https://slack.com/api/auth.test",
                     headers={"Authorization": f"Bearer {token}"}

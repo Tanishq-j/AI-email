@@ -1,0 +1,130 @@
+# Maileo Production Docker Compose (Spec 06 §4)
+# Internal network only; only Caddy publishes 80 and 443 to the internet.
+
+networks:
+  maileo_internal:
+    driver: bridge
+    internal: false
+
+volumes:
+
+  redis_data:
+  beat_data:
+  caddy_data:
+  caddy_config:
+  metrics_data:
+
+services:
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: maileo_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - DOMAIN=${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - maileo_internal
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 100m
+
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/organization/maileo-backend:latest}
+    container_name: maileo_backend
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+    env_file:
+      - .env.prod
+    volumes:
+      - metrics_data:/var/lib/maileo:ro
+    networks:
+      - maileo_internal
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 350m
+
+  worker:
+    image: ${BACKEND_IMAGE:-ghcr.io/organization/maileo-backend:latest}
+    container_name: maileo_worker
+    restart: unless-stopped
+    command: celery -A app.queue.celery_app worker -Q critical,actions,pipeline,ingest,maintenance --concurrency=1 --prefetch-multiplier=1 --max-tasks-per-child=50 --max-memory-per-child=300000
+    env_file:
+      - .env.prod
+    networks:
+      - maileo_internal
+    depends_on:
+      redis:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 450m
+
+  beat:
+    image: ${BACKEND_IMAGE:-ghcr.io/organization/maileo-backend:latest}
+    container_name: maileo_beat
+    restart: unless-stopped
+    command: celery -A app.queue.celery_app beat --schedule=/data/celerybeat-schedule
+    env_file:
+      - .env.prod
+    volumes:
+      - beat_data:/data
+    networks:
+      - maileo_internal
+    depends_on:
+      redis:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 100m
+
+  redis:
+    image: redis:7-alpine
+    container_name: maileo_redis
+    restart: unless-stopped
+    command: redis-server /usr/local/etc/redis/redis.conf
+    volumes:
+      - redis_data:/data
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+    networks:
+      - maileo_internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    mem_limit: 180m

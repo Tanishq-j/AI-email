@@ -13,7 +13,7 @@ from app.queue.base import ctx_request_id, ctx_org_id, ctx_user_id
 
 logger = logging.getLogger("maileo.queue.signals")
 
-_task_start_times = {}
+_task_start_times: dict[str | None, float] = {}
 
 
 @task_prerun.connect

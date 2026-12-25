@@ -19,8 +19,8 @@ URGENCY SCALE (0-100):
 - 96-100: Catastrophic (complete data breach, widespread service failure)
 
 CATEGORY DETECTION RULES:
-- Urgent_Fire: Outages, production errors, SLA breaches, system downtime, security incidents.
+- Urgent_Fire: Real operational outages, production errors, SLA breaches, system downtime, security incidents, or critical customer/team blockers. NEVER classify promotional/marketing/newsletter emails as Urgent_Fire even if they use sensational words like "urgent", "alert", "last chance", or "act now".
 - Scheduling: Requesting, confirming, rescheduling, or canceling meetings/calls.
 - Action_Required: Non-urgent tasks needing a direct human reply or work item.
-- FYI_Read: General updates, newsletters, notifications with no action required.
-- Cold_Outreach: Unsolicited sales, marketing promotions, external vendor pitches.
+- FYI_Read: General updates, newsletters, automated digests, notifications with no action required (urgency <= 25).
+- Cold_Outreach: Unsolicited sales, marketing promotions, discounts, coupons, webinars, or external vendor pitches, including those with fake urgency/alert wording (urgency <= 20).

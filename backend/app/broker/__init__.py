@@ -6,7 +6,6 @@ from app.broker.locks import connection_lock, BrokerBusy
 from app.broker.state_store import save_oauth_state, pop_oauth_state
 from app.broker.token_broker import (
     get_valid_access_token,
-    ensure_n8n_credential_synced,
     provision_connection,
     mark_needs_reconnect,
     log_provisioning_event,
@@ -24,7 +23,6 @@ __all__ = [
     "save_oauth_state",
     "pop_oauth_state",
     "get_valid_access_token",
-    "ensure_n8n_credential_synced",
     "provision_connection",
     "mark_needs_reconnect",
     "log_provisioning_event",

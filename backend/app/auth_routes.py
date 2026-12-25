@@ -554,3 +554,69 @@ async def get_current_user_info(current_user: dict = Depends(get_current_user)):
             "status": current_user.get("org_status")
         }
     }
+
+
+@router.post("/auth/dev-session")
+async def create_dev_session():
+    """
+    Development-only auto-login for the configured demo account.
+    Strictly disabled unless APP_ENV=development and AUTO_LOGIN_DEMO_USER=true.
+    """
+    app_env = (os.getenv("APP_ENV") or "").strip().lower()
+    auto_login = (os.getenv("AUTO_LOGIN_DEMO_USER") or "").strip().lower()
+    if app_env != "development" or auto_login != "true":
+        raise HTTPException(status_code=404, detail="Not found")
+
+    demo_email = (os.getenv("DEMO_GMAIL_ADDRESS") or "tcjexample@gmail.com").strip().lower()
+    conn = get_db_connection()
+    try:
+        cursor = conn.cursor(cursor_factory=RealDictCursor)
+        cursor.execute(
+            """
+            SELECT u.id, u.email, u.full_name, u.organization_id, u.role, u.status, u.is_superadmin,
+                   o.name AS org_name, o.slug AS org_slug, o.status AS org_status
+            FROM users u
+            JOIN organizations o ON o.id = u.organization_id
+            WHERE LOWER(u.email) = %s AND u.status = 'active'
+            LIMIT 1
+            """,
+            (demo_email,)
+        )
+        user_row = cursor.fetchone()
+        cursor.close()
+    finally:
+        conn.close()
+
+    if not user_row:
+        raise HTTPException(status_code=404, detail="Demo user not found")
+
+    user_id = str(user_row["id"])
+    org_id = str(user_row["organization_id"])
+    access_token = create_access_token({
+        "user_id": user_id,
+        "organization_id": org_id,
+        "role": user_row["role"],
+        "email": user_row["email"],
+        "is_superadmin": bool(user_row.get("is_superadmin", False))
+    })
+    refresh_token = create_refresh_token(user_id)
+    store_refresh_token(user_id, refresh_token)
+
+    return {
+        "status": "authenticated",
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "user": {
+            "id": user_id,
+            "email": user_row["email"],
+            "full_name": user_row.get("full_name"),
+            "role": user_row["role"],
+            "is_superadmin": bool(user_row.get("is_superadmin", False)),
+            "organization": {
+                "id": org_id,
+                "name": user_row.get("org_name"),
+                "slug": user_row.get("org_slug"),
+                "status": user_row.get("org_status"),
+            },
+        },
+    }

@@ -1,0 +1,7 @@
+Created send_demo_work_emails.py and added X-Maileo-Demo-Sender support in pipeline.py and gmail_poller.py (commit cdac21a, test_spec_02_ingestion.py: 3 passed in 2.56s) so simulated emails sent via DEMO_GMAIL_ADDRESS are ingested with their coworker persona instead of skipped as self-sent.
+
+How to send more anytime: python scripts/send_demo_work_emails.py --count 4 (tracks sent subjects in scripts/.sent_demo_emails.json so subjects never repeat, rotates across critical/high/medium/low and 6 software projects).
+Once you connect Gmail at http://localhost:5173/settings/connections, these emails will be polled, classified, and shown in Intelligence Feed.
+
+
+python scripts/send_demo_work_emails.py --count 4

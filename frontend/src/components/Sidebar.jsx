@@ -1,17 +1,22 @@
 import React from 'react';
 import { motion } from 'framer-motion';
+import { useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, Inbox, BarChart3, Eye,
-  Settings, Sun, Moon, Zap, Edit3, Activity
+  Inbox, BarChart3, Eye, FolderKanban,
+  Settings, Sun, Moon, Edit3, Activity, Shield, Link2, Database
 } from 'lucide-react';
 import { useTheme } from './ThemeContext';
+import { useAuth } from '../contexts/AuthContext';
 
 const NAV = [
-  { id: 'inbox',      icon: Inbox,           label: 'Intelligence Feed' },
-  { id: 'drafts',     icon: Edit3,           label: 'Draft Hub' },
-  { id: 'analytics',  icon: BarChart3,        label: 'Analytics' },
-  { id: 'monitor',    icon: Activity,         label: 'Escalation Monitor' },
-  { id: 'archive',    icon: Eye,             label: 'Vision Archive' },
+  { id: 'inbox',        icon: Inbox,           label: 'Intelligence Feed' },
+  { id: 'projects',     icon: FolderKanban,    label: 'Projects & Tasks' },
+  { id: 'drafts',       icon: Edit3,           label: 'Draft Hub' },
+  { id: 'analytics',    icon: BarChart3,        label: 'Analytics' },
+  { id: 'monitor',      icon: Activity,         label: 'Escalation Monitor' },
+  { id: 'archive',      icon: Eye,             label: 'Vision Archive' },
+  { id: 'connections',  icon: Link2,           label: 'Connections' },
+  { id: 'context',      icon: Database,        label: 'Context Memory' },
 ];
 
 function NavBtn({ id, icon: Icon, label, active, onClick }) {
@@ -29,6 +34,8 @@ function NavBtn({ id, icon: Icon, label, active, onClick }) {
 
 export default function Sidebar({ active, onNav }) {
   const { isDark, toggle } = useTheme();
+  const { user } = useAuth();
+  const navigate = useNavigate();
 
   return (
     <div className="sidebar">
@@ -47,6 +54,24 @@ export default function Sidebar({ active, onNav }) {
         {NAV.map(item => (
           <NavBtn key={item.id} {...item} active={active === item.id} onClick={onNav} />
         ))}
+
+        {/* Superadmin Console Link (Spec 01a §6.4) */}
+        {user?.is_superadmin && (
+          <>
+            <div className="nav-section" style={{ marginTop: '16px' }}>Platform</div>
+            <button
+              onClick={() => navigate('/admin')}
+              className="nav-btn"
+              style={{
+                color: 'var(--primary)',
+                fontWeight: 600
+              }}
+            >
+              <Shield size={15} strokeWidth={2} />
+              Admin Console
+            </button>
+          </>
+        )}
       </nav>
 
       {/* Footer */}

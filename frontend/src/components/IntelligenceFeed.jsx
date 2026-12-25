@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Filter, RefreshCw, AlertTriangle, CheckCircle2,
   Clock, Users, FileSearch, X, ExternalLink,
-  BrainCircuit, Calendar, Search, Inbox
+  BrainCircuit, Calendar, Search, Inbox, Database, FileEdit
 } from 'lucide-react';
 import { useEmails } from '../hooks/useEmails';
 import toast from 'react-hot-toast';
@@ -32,6 +32,51 @@ const itemVariants = {
   show: { opacity: 1, y: 0, transition: { type: 'spring', damping: 20, stiffness: 200 } }
 };
 
+const formatEmailText = (raw) => {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
+
+const promoteToDraft = async (email, onSuccess) => {
+  const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+  const t = toast.loading('Creating draft...');
+  const fallbackBody = `Hi,\n\nThank you for your email regarding "${email.subject || 'your message'}". I am reviewing this and will follow up shortly.\n\nBest regards`;
+  const content = (email.suggested_draft || '').trim() || fallbackBody;
+  try {
+    const res = await axios.post(`${API_BASE}/drafts`, {
+      email_action_id: email.id,
+      content,
+      recipient: email.sender_email,
+      subject: email.subject?.startsWith('Re:') ? email.subject : `Re: ${email.subject || ''}`,
+      type: email.classification === 'Scheduling' ? 'Scheduling' : 'General',
+      reasoning: email.intelligence_reasoning || `Draft created from ${email.classification || 'email'} signal.`,
+      tags: [email.classification || 'General', 'Manual-Promotion']
+    });
+    if (res.data?.status === 'error') {
+      toast.error(res.data.message || 'Failed to create draft.', { id: t });
+      return;
+    }
+    toast.success('Draft saved to Draft Hub.', { id: t });
+    onSuccess?.();
+  } catch (err) {
+    toast.error(err?.response?.data?.detail || 'Failed to create draft.', { id: t });
+  }
+};
+
 /* ── Detail Slide-Over ────────────────────────────────── */
 const EmailDetail = ({ email, onClose }) => {
   if (!email) return null;
@@ -46,10 +91,12 @@ const EmailDetail = ({ email, onClose }) => {
       {/* Header */}
       <div className="p-5 border-b border-border flex justify-between items-center bg-surface shrink-0">
         <div>
-          <h3 className="font-bold text-[15px] text-text">Intelligence Analysis</h3>
-          <p className="text-[10px] text-text-3 uppercase tracking-widest mt-0.5">Signal ID: #{email.id}</p>
+          <h3 className="font-bold text-[15px] text-text">Email Details</h3>
+          <p className="text-xs text-text-3 mt-0.5">
+            {email.timestamp ? new Date(email.timestamp).toLocaleString() : 'Received recently'}
+          </p>
         </div>
-        <button onClick={onClose} className="p-1.5 hover:bg-surface2 rounded-full transition-colors text-text-2">
+        <button onClick={onClose} className="p-1.5 hover:bg-surface2 rounded-lg transition-colors text-text-2">
           <X size={18} />
         </button>
       </div>
@@ -67,7 +114,30 @@ const EmailDetail = ({ email, onClose }) => {
               <p className="text-xs text-text-2 mt-0.5 truncate">{email.subject}</p>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
+            {email.processing_status === 'queued' && (
+              <span className="text-[10px] font-semibold text-sky-400 bg-sky-500/10 border border-sky-500/20 px-1.5 py-0.5 rounded">
+                Queued
+              </span>
+            )}
+            {email.processing_status === 'processing' && (
+              <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded animate-pulse">
+                Processing
+              </span>
+            )}
+            {email.processing_status === 'failed' && (
+              <span className="text-[10px] font-semibold text-red-400 bg-red-500/10 border border-red-500/20 px-1.5 py-0.5 rounded" title={email.processing_error}>
+                Failed
+              </span>
+            )}
+            {email.degraded && (
+              <span
+                className="text-[10px] font-medium text-text-3 bg-surface2 border border-border px-1.5 py-0.5 rounded"
+                title="Classified by rules — AI was unavailable"
+              >
+                Classified by rules — AI was unavailable
+              </span>
+            )}
             <span className={`badge ${getCfg(email.classification).badgeClass}`}>
               {getCfg(email.classification).label}
             </span>
@@ -78,24 +148,68 @@ const EmailDetail = ({ email, onClose }) => {
         </section>
 
         {/* Intelligence Breakdown */}
-        <section className="space-y-3">
-          <h4 className="text-[10px] font-bold text-text-3 uppercase tracking-widest flex items-center gap-1.5">
-            <ExternalLink size={12} /> Extracted Content
+        <section className="space-y-2.5">
+          <h4 className="text-xs font-semibold text-text-2 flex items-center gap-1.5">
+            <ExternalLink size={13} /> Email Content
           </h4>
-          <div className="bg-surface p-4 rounded-xl text-[12px] text-text-2 leading-relaxed whitespace-pre-wrap border border-border shadow-sm">
-            {email.content || "No content extracted by pipeline."}
+          <div className="bg-surface p-4 rounded-lg text-[13px] text-text-2 leading-relaxed whitespace-pre-wrap border border-border">
+            {formatEmailText(email.content) || "No content extracted by pipeline."}
           </div>
         </section>
 
         {/* Vision Section */}
         {email.attachment_analysis && (
-          <section className="space-y-3 animate-in fade-in slide-in-from-bottom-2 duration-500">
-            <h4 className="text-[10px] font-bold text-primary uppercase tracking-widest flex items-center gap-1.5">
-              <BrainCircuit size={12} /> Vision Insight
+          <section className="space-y-2.5">
+            <h4 className="text-xs font-semibold text-primary flex items-center gap-1.5">
+              <BrainCircuit size={13} /> Attachment Summary
             </h4>
-            <div className="bg-primary/5 border border-primary/20 p-4 rounded-xl text-[12px] text-text border-l-2 border-l-primary leading-relaxed shadow-sm">
+            <div className="bg-primary/5 border border-primary/20 p-4 rounded-lg text-[12.5px] text-text border-l-2 border-l-primary leading-relaxed whitespace-pre-wrap">
               {email.attachment_analysis}
             </div>
+          </section>
+        )}
+
+        {/* Related Context (Spec 04 §8) */}
+        {(email.context_refs?.length > 0 || email.context_status) && (
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-semibold text-text-2 flex items-center gap-1.5">
+                <Database size={13} /> Related Context
+              </h4>
+              <span className="text-[10px] font-medium text-text-3 px-1.5 py-0.5 rounded bg-surface2 border border-border">
+                {email.context_status === 'used' ? 'Context Applied' : email.context_status === 'failed' ? 'Context Failed' : 'No Context'}
+              </span>
+            </div>
+            {email.context_refs && email.context_refs.length > 0 ? (
+              <div className="space-y-2">
+                {email.context_refs.map((ref, idx) => (
+                  <div key={idx} className="bg-surface p-3 rounded-lg border border-border text-[12px]">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-primary px-1.5 py-0.5 bg-primary/10 rounded">
+                        {ref.source_type}
+                      </span>
+                      <span className="text-[11px] text-text-2 font-medium truncate flex-1">
+                        {ref.title || 'Referenced Context'}
+                      </span>
+                      {ref.relevance_score && (
+                        <span className="text-[10px] text-text-3 shrink-0">
+                          {(ref.relevance_score * 100).toFixed(0)}%
+                        </span>
+                      )}
+                    </div>
+                    {ref.snippet && (
+                      <p className="text-text-3 text-[11.5px] line-clamp-2 mt-1">
+                        {ref.snippet}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11.5px] text-text-3 italic">
+                {email.context_status === 'failed' ? 'Context retrieval timed out or failed; processed without historical context.' : 'No related context matches found.'}
+              </div>
+            )}
           </section>
         )}
       </div>
@@ -103,25 +217,10 @@ const EmailDetail = ({ email, onClose }) => {
       {/* Footer Actions */}
       <div className="p-4 border-t border-border bg-surface shrink-0">
         <button
-          onClick={() => {
-            const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
-            const t = toast.loading("Promoting intelligence to Hub...");
-            axios.post(`${API_BASE}/drafts`, {
-              email_action_id: email.id,
-              content: email.suggested_draft || "DRAFT: Manual review required.",
-              recipient: email.sender_email,
-              subject: `Re: ${email.subject}`,
-              type: email.classification === 'Scheduling' ? 'Scheduling' : 'General',
-              reasoning: email.intelligence_reasoning,
-              tags: [email.classification, "Manual-Promotion"]
-            }).then(() => {
-              toast.success("Ready for review in Draft Hub!", { id: t });
-              onClose();
-            }).catch(e => toast.error("Promotion pipeline break.", { id: t }));
-          }}
-          className="w-full bg-primary hover:bg-primary/90 text-white transition-colors py-3 rounded-lg flex items-center justify-center text-xs font-bold shadow-md shadow-primary/20"
+          onClick={() => promoteToDraft(email, onClose)}
+          className="w-full bg-primary hover:bg-primary/90 text-white transition-colors py-2.5 rounded-lg flex items-center justify-center gap-2 text-xs font-semibold"
         >
-          Stage for Review
+          <FileEdit size={14} /> Create Draft in Hub
         </button>
       </div>
     </motion.div>
@@ -244,30 +343,31 @@ export default function IntelligenceFeed({ embedded = false }) {
 
                     {/* Sender Info (Left) */}
                     <div className="flex items-center gap-3 min-w-[200px] md:max-w-[240px] pl-2 shrink-0">
-                      <div className="w-10 h-10 rounded-full bg-surface2 flex items-center justify-center text-[13px] font-bold border border-border group-hover:border-primary/40 transition-colors text-text-2 shrink-0">
+                      <div className="w-9 h-9 rounded-full bg-surface2 flex items-center justify-center text-[13px] font-bold border border-border text-text-2 shrink-0">
                         {email.sender_email?.[0].toUpperCase()}
                       </div>
                       <div className="min-w-0 flex flex-col">
                         <span className="truncate font-semibold text-[13px] text-text">{email.sender_email}</span>
-                        <span className="text-[10px] text-text-3 uppercase tracking-wider mt-0.5 font-medium">#{email.id ? email.id.toString().substring(0, 6) : 'SYS'}</span>
+                        <span className="text-[11px] text-text-3 mt-0.5">
+                          {email.timestamp ? new Date(email.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recent'}
+                        </span>
                       </div>
                     </div>
 
                     {/* Content (Center) */}
-                    <div className="flex-1 min-w-0 md:border-l md:border-border/50 md:pl-6">
+                    <div className="flex-1 min-w-0 md:border-l md:border-border/50 md:pl-5">
                       <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-bold text-[14px] text-text leading-tight truncate group-hover:text-primary transition-colors">
+                        <h3 className="font-semibold text-[14px] text-text leading-tight truncate group-hover:text-primary transition-colors">
                           {email.subject}
                         </h3>
                         {email.attachment_analysis && (
-                          <div className="flex items-center gap-1 px-1.5 py-0.5 bg-primary/10 rounded border border-primary/20 text-primary shrink-0">
-                            <FileSearch size={10} />
-                            <span className="text-[9px] font-bold uppercase tracking-wider">Vision</span>
-                          </div>
+                          <span className="px-1.5 py-0.5 bg-primary/10 rounded border border-primary/20 text-primary text-[10px] font-semibold shrink-0 flex items-center gap-1">
+                            <FileSearch size={11} /> Attachment
+                          </span>
                         )}
                       </div>
-                      <p className="text-[12px] text-text-2 line-clamp-1 leading-relaxed">
-                        {email.content || "No extracted content available."}
+                      <p className="text-[12.5px] text-text-2 line-clamp-2 leading-relaxed">
+                        {formatEmailText(email.content) || "No extracted content available."}
                       </p>
                     </div>
 
@@ -275,15 +375,48 @@ export default function IntelligenceFeed({ embedded = false }) {
                     <div className="flex items-center justify-between md:justify-end gap-6 w-full md:w-auto md:min-w-[280px] pt-3 md:pt-0 border-t md:border-t-0 border-border/50">
                       <div className="flex items-center gap-4">
                         <div className="flex flex-col items-end gap-1">
-                          <span className={`badge ${cfg.badgeClass} shadow-sm px-2.5 py-1`}>
-                            {cfg.label}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {email.processing_status === 'queued' && (
+                              <span className="text-[10px] font-semibold text-sky-400 bg-sky-500/10 border border-sky-500/20 px-1.5 py-0.5 rounded">
+                                Queued
+                              </span>
+                            )}
+                            {email.processing_status === 'processing' && (
+                              <span className="text-[10px] font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded animate-pulse">
+                                Processing
+                              </span>
+                            )}
+                            {email.processing_status === 'failed' && (
+                              <span className="text-[10px] font-semibold text-red-400 bg-red-500/10 border border-red-500/20 px-1.5 py-0.5 rounded" title={email.processing_error}>
+                                Failed
+                              </span>
+                            )}
+                            {email.degraded && (
+                              <span
+                                className="text-[10px] font-medium text-text-3 bg-surface2 border border-border px-1.5 py-0.5 rounded"
+                                title="Classified by rules — AI was unavailable"
+                              >
+                                Rules (Degraded)
+                              </span>
+                            )}
+                            <span className={`badge ${cfg.badgeClass} shadow-sm px-2.5 py-1`}>
+                              {cfg.label}
+                            </span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="w-9 h-9 rounded-lg bg-surface2 flex items-center justify-center text-text-3 group-hover:bg-primary group-hover:text-white transition-all shrink-0 border border-transparent group-hover:border-primary/30 shadow-sm ml-2">
-                        <BrainCircuit size={16} />
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          promoteToDraft(email);
+                        }}
+                        title="Create draft reply in Draft Hub"
+                        className="px-2.5 py-1.5 rounded-lg bg-surface2 hover:bg-primary hover:text-white text-text-2 border border-border transition-colors shrink-0 flex items-center gap-1.5 text-xs font-medium"
+                      >
+                        <FileEdit size={13} /> Draft
+                      </button>
                     </div>
                   </motion.div>
                 );

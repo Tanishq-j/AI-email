@@ -7,7 +7,7 @@ import {
   Mail, Fingerprint, Calendar
 } from 'lucide-react';
 
-const API = 'http://127.0.0.1:8000/api/v1/monitor/escalations?limit=15';
+const API = `${import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'}/api/v1/monitor/escalations?limit=15`;
 const POLL_INTERVAL = 12000;
 
 // ── Status config mapping to index.css tokens ────────────────────────────────

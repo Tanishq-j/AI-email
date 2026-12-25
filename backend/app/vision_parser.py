@@ -38,38 +38,50 @@ def parse_vision_analysis(raw_text: str) -> Dict[str, Any]:
         "raw_text": raw_text
     }
     
-    # Extract Document Type
+    # Extract Document Type (legacy Gemini format OR [PDF: name] / [Image: name] / [Attachment: name])
     doc_type_match = re.search(r'Document Type:\s*([^\n]+)', raw_text, re.IGNORECASE)
+    bracket_match = re.search(r'^\[(PDF|Image|Attachment):\s*([^\]\n]+)\]', raw_text.strip(), re.IGNORECASE | re.MULTILINE)
     if doc_type_match:
         result["document_type"] = doc_type_match.group(1).strip()
-    
+    elif bracket_match:
+        kind = bracket_match.group(1).strip().upper()
+        name = bracket_match.group(2).split("(")[0].strip()
+        result["document_type"] = f"{kind} · {name}" if name else kind
+
     # Extract Key Intelligence
     key_intel_match = re.search(r'Key Intelligence:\s*([^\n]+(?:\n(?!Critical|Financial|Requested)[^\n]+)*)', raw_text, re.IGNORECASE)
     if key_intel_match:
         intel_text = key_intel_match.group(1).strip()
-        # Split by bullet points or line breaks
         items = [item.strip() for item in re.split(r'[-•]\s+|\n', intel_text) if item.strip()]
-        result["key_intelligence"] = items[:5]  # Limit to 5 items
-    
+        result["key_intelligence"] = items[:5]
+    elif bracket_match:
+        body_lines = [
+            ln.strip(" -•\t")
+            for ln in raw_text.splitlines()
+            if ln.strip() and not re.match(r'^\[(PDF|Image|Attachment):', ln.strip(), re.IGNORECASE)
+        ]
+        result["key_intelligence"] = body_lines[:5]
+
     # Extract Critical Dates
     date_pattern = r'\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(?:,?\s+\d{4})?)\b'
     dates = re.findall(date_pattern, raw_text, re.IGNORECASE)
-    result["critical_dates"] = list(set(dates))[:5]  # Unique dates, limit to 5
-    
+    result["critical_dates"] = list(dict.fromkeys(dates))[:5]
+
     # Extract Financial Figures
-    financial_pattern = r'\$[\d,]+(?:\.\d{2})?|USD\s*[\d,]+(?:\.\d{2})?|Amount:\s*[\d,]+(?:\.\d{2})?'
+    financial_pattern = r'(?:\$|₹|€|£)\s*[\d,]+(?:\.\d{2})?|(?:USD|INR|EUR)\s*[\d,]+(?:\.\d{2})?|Amount:\s*[\d,]+(?:\.\d{2})?'
     financials = re.findall(financial_pattern, raw_text, re.IGNORECASE)
-    result["financial_figures"] = list(set(financials))[:5]  # Unique figures, limit to 5
-    
+    result["financial_figures"] = list(dict.fromkeys(f.strip() for f in financials))[:5]
+
     # Extract Requested Action
     action_match = re.search(r'(?:Requested Action|Next Step|Action Required):\s*([^\n]+(?:\n(?!Document Type|Key Intelligence|Critical|Financial)[^\n]+)*)', raw_text, re.IGNORECASE)
     if action_match:
         result["requested_action"] = action_match.group(1).strip()
+    elif bracket_match:
+        name = bracket_match.group(2).split("(")[0].strip()
+        result["requested_action"] = f"Review attachment {name}" if name else "Review attached document."
     else:
-        # Fallback: use the last sentence or first 100 chars
-        sentences = re.split(r'[.!?]+', raw_text)
-        if sentences:
-            result["requested_action"] = sentences[-1].strip() or "Review document for actionable items."
+        sentences = [s.strip() for s in re.split(r'[.!?]+', raw_text) if s.strip()]
+        result["requested_action"] = sentences[-1] if sentences else "Review document for actionable items."
     
     return result
 

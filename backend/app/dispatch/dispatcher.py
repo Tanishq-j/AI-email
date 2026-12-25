@@ -23,13 +23,11 @@ from app.database import get_db_connection
 from app.connections.resolver import resolve_connection
 from app.broker.token_broker import (
     get_valid_access_token,
-    ensure_n8n_credential_synced,
     load_connection,
     mark_needs_reconnect,
     CredentialNotUsable,
     CredentialRefreshFailed,
 )
-from app.n8n.client import ensure_executor_workflow
 from app.dispatch.models import (
     ExecutorRequest,
     RawPlatformResponse,
@@ -37,21 +35,15 @@ from app.dispatch.models import (
     ActionExecutor,
 )
 from app.dispatch.executor import (
-    N8nExecutor,
     DirectExecutor,
     get_executor,
     ExecutorUnavailableError,
     ExecutorPostSendError,
-    N8nUnavailableError,
-    N8nPostSendError,
-    N8nMisconfiguredError,
     DirectUnavailableError,
     DirectPostSendError,
 )
 from app.dispatch.classifiers import (
     classify_google_error,
-    classify_slack_error,
-    classify_jira_error,
     ClassifiedError,
 )
 
@@ -73,7 +65,7 @@ async def dispatch_action(
     """
     Dispatch an action request adhering to Spec 02 §11.4 contract and lifecycle.
     """
-    exec_client = executor or N8nExecutor()
+    exec_client = executor or get_executor()
     req_id = request_id or str(uuid.uuid4())
     start_time = datetime.now(timezone.utc)
 
@@ -175,11 +167,9 @@ async def dispatch_action(
         exec_client = executor or get_executor()
         is_direct = isinstance(exec_client, DirectExecutor)
 
-        # ── Step 3: Token Broker & Sync ──────────────────────────────────────
+        # ── Step 3: Token Broker ─────────────────────────────────────────────
         try:
-            token = await get_valid_access_token(conn_id)
-            if not is_direct:
-                ensure_n8n_credential_synced(conn_dict, token, db_conn=db_conn)
+            await get_valid_access_token(conn_id)
         except CredentialNotUsable as e:
             cur.execute("""
                 UPDATE action_requests
@@ -190,17 +180,7 @@ async def dispatch_action(
             db_conn.commit()
             return {"status": "blocked", "error_code": "CREDENTIAL_NOT_CONNECTED", "request_id": req_id}
 
-        # ── Step 4: Webhook Path Resolution (n8n only) ───────────────────────
         webhook_path = ""
-        if not is_direct:
-            cur.execute("""
-                SELECT webhook_path FROM provisioned_workflows
-                WHERE connection_id = %s AND capability = %s AND status = 'active'
-            """, (conn_id, capability))
-            pw = cur.fetchone()
-            if not pw:
-                pw = ensure_executor_workflow(conn_dict, capability, db_conn=db_conn)
-            webhook_path = pw["webhook_path"]
 
         # ── Step 5: Dispatch & Bounded Retry Loop ─────────────────────────────
         attempt = 0
@@ -238,9 +218,9 @@ async def dispatch_action(
 
             try:
                 resp: RawPlatformResponse = await exec_client.execute(req, webhook_path)
-            except (N8nUnavailableError, DirectUnavailableError, ExecutorUnavailableError) as e:
+            except (DirectUnavailableError, ExecutorUnavailableError) as e:
                 # Pre-send connection error: safely retryable
-                err_code = "PLATFORM_UNAVAILABLE" if is_direct else "N8N_UNAVAILABLE"
+                err_code = "PLATFORM_UNAVAILABLE" if is_direct else "EXECUTOR_UNAVAILABLE"
                 if attempt >= max_attempts:
                     cur.execute("""
                         UPDATE action_requests
@@ -253,7 +233,7 @@ async def dispatch_action(
                 await asyncio.sleep(1.0)
                 continue
 
-            except (N8nPostSendError, DirectPostSendError, ExecutorPostSendError) as e:
+            except (DirectPostSendError, ExecutorPostSendError) as e:
                 # Post-send timeout/server error: outcome unknown for writes (except Calendar create_event)
                 if capability == "calendar" and action == "create_event":
                     # Safe to retry due to deterministic event ID
@@ -292,24 +272,6 @@ async def dispatch_action(
                     db_conn.commit()
                     return {"status": "outcome_unknown", "error_code": "OUTCOME_UNKNOWN", "request_id": req_id}
 
-            except N8nMisconfiguredError as e:
-                # Re-provision workflow once and retry
-                try:
-                    pw = ensure_executor_workflow(conn_dict, capability, db_conn=db_conn)
-                    webhook_path = pw["webhook_path"]
-                except Exception:
-                    pass
-                if attempt >= max_attempts:
-                    cur.execute("""
-                        UPDATE action_requests
-                        SET status = 'failed', error_code = 'EXECUTOR_MISCONFIGURED',
-                            error_detail = %s, completed_at = now()
-                        WHERE id = %s
-                    """, (str(e)[:250], req_id))
-                    db_conn.commit()
-                    return {"status": "failed", "error_code": "EXECUTOR_MISCONFIGURED", "request_id": req_id}
-                continue
-
             # ── Step 6: Platform Response Classification ─────────────────────
             p_status = resp.platform_status
             p_body = resp.platform_body
@@ -319,10 +281,10 @@ async def dispatch_action(
             classified: Optional[ClassifiedError] = None
             if platform == "google":
                 classified = classify_google_error(p_status, p_body, p_headers, action=action)
-            elif platform == "slack":
-                classified = classify_slack_error(p_status, p_body, p_headers)
-            elif platform == "jira":
-                classified = classify_jira_error(p_status, p_body, p_headers)
+            elif platform in ("slack", "jira"):
+                from app.agents.platform_agent import get_connector
+
+                classified = get_connector(platform).classify_error(p_status, p_body, p_headers)
 
             # Check success condition
             is_success = False
@@ -375,8 +337,7 @@ async def dispatch_action(
                 if classified.needs_force_refresh and not refreshed_on_401:
                     refreshed_on_401 = True
                     try:
-                        token = await get_valid_access_token(conn_id, force=True)
-                        ensure_n8n_credential_synced(conn_dict, token, db_conn=db_conn)
+                        await get_valid_access_token(conn_id, force=True)
                         continue  # retry with refreshed token
                     except Exception as e:
                         cur.execute("""

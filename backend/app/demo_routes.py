@@ -3,14 +3,11 @@ import os
 import json
 import secrets
 import psycopg2
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from app.ratelimit import check_rate_limit
 from app.auth import require_superadmin
 from pydantic import BaseModel
 from typing import Optional
-
-from app.ai.gateway import call_llm_gateway
-
-router = APIRouter(prefix="/api/v1/demo", tags=["demo"])
 
 
 def _get_db():
@@ -26,6 +23,14 @@ def _get_redis():
         return None
 
 
+class OutboundRequest(BaseModel):
+    action: str = "send_email"
+    target: str
+    subject: Optional[str] = None
+    body: str
+    require_approval: bool = False
+
+
 def _allowlist_for(action: str) -> tuple[set[str], str]:
     gmail = (os.getenv("DEMO_GMAIL_ADDRESS") or "tcjexample@gmail.com")
     slack = (os.getenv("DEMO_SLACK_CHANNEL_ID") or "demo-channel")
@@ -35,131 +40,6 @@ def _allowlist_for(action: str) -> tuple[set[str], str]:
     if action == "post_message":
         return {slack}, slack
     return {jira}, jira
-
-
-class InboundRequest(BaseModel):
-    kind: str = "inbound_email"
-    sender: str
-    subject: Optional[str] = None
-    body: str
-
-
-class OutboundRequest(BaseModel):
-    action: str = "send_email"
-    target: str
-    subject: Optional[str] = None
-    body: str
-    require_approval: bool = False
-
-
-class ApprovalDecision(BaseModel):
-    decision: str  # "approved" | "denied"
-
-
-@router.post("/session")
-def create_demo_session():
-    sid = secrets.token_urlsafe(24)
-    conn = _get_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM demo_sessions WHERE expires_at <= now()")
-            cur.execute("INSERT INTO demo_sessions (demo_session_id) VALUES (%s) RETURNING expires_at", (sid,))
-            expires_at = cur.fetchone()[0]
-        conn.commit()
-        return {"demo_session_id": sid, "expires_at": expires_at.isoformat()}
-    finally:
-        conn.close()
-
-
-@router.post("/inbound")
-def submit_demo_inbound(req: InboundRequest, x_demo_session_id: str = Header(...)):
-    conn = _get_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT sticky_provider FROM demo_sessions WHERE demo_session_id = %s AND expires_at > now()", (x_demo_session_id,))
-            row = cur.fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="Invalid or expired demo session")
-            sticky = row[0]
-            cur.execute(
-                "INSERT INTO demo_items (demo_session_id, kind, payload) VALUES (%s, %s, %s) RETURNING id",
-                (x_demo_session_id, req.kind, json.dumps(req.model_dump())),
-            )
-            inbound_id = str(cur.fetchone()[0])
-        conn.commit()
-
-        prompt = f"Draft a concise professional reply to this message from {req.sender}.\nSubject: {req.subject or ''}\nBody: {req.body}"
-        llm_res = call_llm_gateway(prompt, db_conn=conn, redis_client=_get_redis(), demo_session_id=x_demo_session_id, sticky_provider=sticky)
-
-        with conn.cursor() as cur:
-            cur.execute("UPDATE demo_sessions SET sticky_provider = %s, last_active_at = now() WHERE demo_session_id = %s", (llm_res["provider"], x_demo_session_id))
-            cur.execute(
-                "INSERT INTO demo_items (demo_session_id, kind, payload) VALUES (%s, 'draft', %s) RETURNING id",
-                (x_demo_session_id, json.dumps({"inbound_id": inbound_id, "provider": llm_res["provider"], "model": llm_res["model"], "draft": llm_res["text"]})),
-            )
-            draft_id = str(cur.fetchone()[0])
-        conn.commit()
-        return {"inbound_id": inbound_id, "draft_id": draft_id, "provider": llm_res["provider"], "model": llm_res["model"], "draft": llm_res["text"]}
-    finally:
-        conn.close()
-
-
-@router.get("/items")
-def list_demo_items(x_demo_session_id: str = Header(...)):
-    conn = _get_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, kind, payload, status, created_at FROM demo_items WHERE demo_session_id = %s ORDER BY created_at DESC",
-                (x_demo_session_id,),
-            )
-            rows = cur.fetchall()
-        return [{"id": str(r[0]), "kind": r[1], "payload": r[2], "status": r[3], "created_at": r[4].isoformat()} for r in rows]
-    finally:
-        conn.close()
-
-
-@router.post("/outbound")
-def execute_demo_outbound(req: OutboundRequest, x_demo_session_id: str = Header(...)):
-    allowed, catch_all = _allowlist_for(req.action)
-    in_allowlist = req.target in allowed
-    if in_allowlist:
-        status, kind, effective_target = "sent", "outbound_action", req.target
-    elif req.require_approval:
-        status, kind, effective_target = "pending_approval", "approval_pending", req.target
-    else:
-        status, kind, effective_target = "redirected", "outbound_action", catch_all
-
-    payload = {**req.model_dump(), "requested_target": req.target, "effective_target": effective_target}
-    conn = _get_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO demo_items (demo_session_id, kind, payload, status) VALUES (%s, %s, %s, %s) RETURNING id",
-                (x_demo_session_id, kind, json.dumps(payload), status),
-            )
-            item_id = str(cur.fetchone()[0])
-        conn.commit()
-        return {"id": item_id, "status": status, "requested_target": req.target, "effective_target": effective_target}
-    finally:
-        conn.close()
-
-
-@router.post("/approvals/{item_id}/decide")
-def decide_demo_approval(item_id: str, body: ApprovalDecision, superadmin: dict = Depends(require_superadmin)):
-    if body.decision not in ("approved", "denied"):
-        raise HTTPException(status_code=400, detail="decision must be approved or denied")
-    conn = _get_db()
-    try:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE demo_items SET status = %s WHERE id = %s AND status = 'pending_approval' RETURNING id", (body.decision, item_id))
-            row = cur.fetchone()
-            if not row:
-                raise HTTPException(status_code=404, detail="Pending approval item not found")
-        conn.commit()
-        return {"id": item_id, "status": body.decision}
-    finally:
-        conn.close()
 
 
 spec_router = APIRouter(prefix="/demo", tags=["demo-spec"])
@@ -205,8 +85,13 @@ class SimulateInboundBody(BaseModel):
     body: str
 
 
+MAX_DEMO_INBOUND_CHARS = int((os.getenv("MAX_DEMO_INBOUND_CHARS") or "50000"))
+
+
 @spec_router.post("/session")
-def create_spec_demo_session():
+def create_spec_demo_session(request: Request):
+    client_ip = (request.client.host if request.client else None) or "unknown"
+    check_rate_limit(f"demo_session:{client_ip}", "demo_session")
     token = secrets.token_urlsafe(24)
     ttl_min = int((os.getenv("DEMO_SESSION_TTL_MINUTES") or "120"))
     conn = _get_db()
@@ -233,6 +118,8 @@ def create_spec_demo_session():
 
 @spec_router.post("/{session_token}/simulate-inbound")
 def simulate_spec_inbound(session_token: str, req: SimulateInboundBody):
+    if len(req.body or "") > MAX_DEMO_INBOUND_CHARS:
+        raise HTTPException(status_code=413, detail=f"Payload too large (max {MAX_DEMO_INBOUND_CHARS} chars)")
     conn = _get_db()
     try:
         with conn.cursor() as cur:

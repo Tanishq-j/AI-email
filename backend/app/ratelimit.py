@@ -15,6 +15,7 @@ from app.database import get_redis_client
 # Policy definition: (max_requests, window_seconds)
 RATE_LIMIT_POLICIES = {
     "login": (10, 60),            # 10 / min
+    "demo_session": (10, 60),     # 10 / min
     "signup_status": (30, 60),    # 30 / min
     "execute_draft": (30, 60),    # 30 / min
     "upload": (20, 60),           # 20 / min
