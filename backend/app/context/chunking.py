@@ -59,7 +59,7 @@ def chunk_text(text: str, target_chars: int = TARGET_CHUNK_CHARS, overlap_chars:
     # Split by double newlines (paragraphs)
     paragraphs = re.split(r"\n\s*\n", text)
     chunks = []
-    current_chunk: list[str] = []
+    current_chunk = []
     current_len = 0
 
     for para in paragraphs:

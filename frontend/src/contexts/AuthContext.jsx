@@ -14,7 +14,6 @@ export const useAuth = () => {
 };
 
 export const AuthProvider = ({ children }) => {
-  const devAutoLoginEnabled = import.meta.env.VITE_DEV_AUTO_LOGIN === 'true';
   const [user, setUser] = useState(() => {
     try {
       const raw = localStorage.getItem('user');
@@ -23,6 +22,7 @@ export const AuthProvider = ({ children }) => {
       return null;
     }
   });
+  const [loading] = useState(false);
   const [accessToken, setAccessToken] = useState(() => {
     const tok = localStorage.getItem('access_token');
     if (tok) {
@@ -30,33 +30,7 @@ export const AuthProvider = ({ children }) => {
     }
     return tok;
   });
-  const [loading, setLoading] = useState(() => devAutoLoginEnabled && !localStorage.getItem('access_token'));
   const [pendingToken, setPendingToken] = useState(() => localStorage.getItem('pending_token'));
-
-  const performDevAutoLogin = async () => {
-    if (!devAutoLoginEnabled) return null;
-    const res = await axios.post(`${API_BASE}/auth/dev-session`);
-    if (res.data?.access_token && res.data?.user) {
-      localStorage.setItem('access_token', res.data.access_token);
-      localStorage.setItem('refresh_token', res.data.refresh_token);
-      localStorage.setItem('user', JSON.stringify(res.data.user));
-      axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.access_token}`;
-      setAccessToken(res.data.access_token);
-      setUser(res.data.user);
-      return res.data.access_token;
-    }
-    return null;
-  };
-
-  useEffect(() => {
-    if (!devAutoLoginEnabled || accessToken || sessionStorage.getItem('dev_manual_logout') === '1') {
-      setLoading(false);
-      return;
-    }
-    performDevAutoLogin()
-      .catch((err) => console.error('Dev auto-login failed:', err))
-      .finally(() => setLoading(false));
-  }, []);
 
   // Ensure every axios request carries the latest access_token from state or localStorage
   useEffect(() => {
@@ -93,12 +67,7 @@ export const AuthProvider = ({ children }) => {
 
         // Handle expired token refresh
         const originalRequest = error.config;
-        if (
-          error.response?.status === 401 &&
-          !originalRequest?._retry &&
-          !originalRequest?.url?.includes('/auth/refresh') &&
-          !originalRequest?.url?.includes('/auth/logout')
-        ) {
+        if (error.response?.status === 401 && !originalRequest?._retry && !originalRequest?.url?.includes('/auth/refresh')) {
           originalRequest._retry = true;
           try {
             const refreshToken = localStorage.getItem('refresh_token');
@@ -112,17 +81,6 @@ export const AuthProvider = ({ children }) => {
               return axios(originalRequest);
             }
           } catch (refreshErr) {
-            if (devAutoLoginEnabled && sessionStorage.getItem('dev_manual_logout') !== '1') {
-              try {
-                const devTok = await performDevAutoLogin();
-                if (devTok) {
-                  originalRequest.headers['Authorization'] = `Bearer ${devTok}`;
-                  return axios(originalRequest);
-                }
-              } catch {
-                // fall through to logout
-              }
-            }
             await logout();
           }
         }
@@ -209,24 +167,21 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = async () => {
-    if (devAutoLoginEnabled) {
-      sessionStorage.setItem('dev_manual_logout', '1');
-    }
-    const refreshToken = localStorage.getItem('refresh_token');
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('user');
-    localStorage.removeItem('pending_token');
-    delete axios.defaults.headers.common['Authorization'];
-    setAccessToken(null);
-    setUser(null);
-    setPendingToken(null);
     try {
+      const refreshToken = localStorage.getItem('refresh_token');
       if (refreshToken) {
         await axios.post(`${API_BASE}/auth/logout`, { refresh_token: refreshToken });
       }
     } catch (error) {
       console.error('Logout error:', error);
+    } finally {
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('refresh_token');
+      localStorage.removeItem('user');
+      localStorage.removeItem('pending_token');
+      setAccessToken(null);
+      setUser(null);
+      setPendingToken(null);
     }
   };
 

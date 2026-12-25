@@ -57,12 +57,8 @@ def compute_candidate_slots(
     # Normalize busy intervals into (start, end) datetimes with buffer applied
     parsed_busy = []
     for item in busy_intervals:
-        raw_start = item.get("start")
-        raw_end = item.get("end")
-        if not raw_start or not raw_end:
-            continue
-        b_start = _parse_iso(raw_start, tz).astimezone(tz)
-        b_end = _parse_iso(raw_end, tz).astimezone(tz)
+        b_start = _parse_iso(item.get("start"), tz).astimezone(tz)
+        b_end = _parse_iso(item.get("end"), tz).astimezone(tz)
         # Apply buffer if specified
         if buffer_minutes > 0:
             b_start -= timedelta(minutes=buffer_minutes)

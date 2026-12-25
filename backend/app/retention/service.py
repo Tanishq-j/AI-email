@@ -64,10 +64,6 @@ REGISTERED_TENANT_DELETERS = [
     "llm_usage",
     "task_failures",
     "demo_sessions",
-    "project_source_links",
-    "schedule_items",
-    "tasks",
-    "projects",
     "platform_connections",
     "user_profiles",
     "users",
@@ -89,23 +85,17 @@ def purge_retention_daily() -> Dict[str, int]:
     try:
         cur = conn.cursor()
 
-        # 1. Content Purge for email_actions (30 days regular; 90 days important)
+        # 1. Content Purge for email_actions (30 days)
         cur.execute("""
             UPDATE email_actions
             SET payload = jsonb_set(
                 jsonb_set(payload, '{body}', '"Content removed after 30 days"'),
                 '{content}', '"Content removed after 30 days"'
             )
-            WHERE (
-                (COALESCE(payload->>'classification', '') NOT IN ('Urgent_Fire', 'Action_Required', 'Scheduling')
-                 AND COALESCE((payload->>'urgency_score')::int, 0) < 60
-                 AND created_at < now() - (%s || ' days')::interval)
-                OR
-                created_at < now() - ((%s * 3) || ' days')::interval
-              )
+            WHERE created_at < now() - (%s || ' days')::interval
               AND (payload ? 'body' OR payload ? 'content')
               AND payload->>'body' <> 'Content removed after 30 days';
-        """, (CONTENT_RETENTION_DAYS, CONTENT_RETENTION_DAYS))
+        """, (CONTENT_RETENTION_DAYS,))
         purged_counts["email_actions_content"] = cur.rowcount
 
         # 2. Content Purge for draft_replies (30 days)

@@ -17,6 +17,17 @@ def create_tables(db_url):
         conn.autocommit = True
         cursor = conn.cursor()
         
+        # Tasks table
+        cursor.execute("""
+        CREATE TABLE IF NOT EXISTS tasks (
+            id SERIAL PRIMARY KEY, 
+            summary TEXT, 
+            sender TEXT, 
+            due_date TIMESTAMP, 
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        """)
+        
         # Email Actions table
         cursor.execute("""
         CREATE TABLE IF NOT EXISTS email_actions (
@@ -70,17 +81,6 @@ def create_tables(db_url):
             signature TEXT DEFAULT 'Best regards,',
             daily_goal TEXT DEFAULT 'Process and prioritize all urgent signals.',
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-        """)
-
-        # Knowledge Base table (required before migration 001 alters it)
-        cursor.execute("""
-        CREATE TABLE IF NOT EXISTS knowledge_base (
-            id SERIAL PRIMARY KEY,
-            title TEXT,
-            content TEXT,
-            category TEXT,
-            created_at TIMESTAMPTZ DEFAULT now()
         );
         """)
 

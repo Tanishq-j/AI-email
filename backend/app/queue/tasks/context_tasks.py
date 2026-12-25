@@ -12,7 +12,6 @@ Tasks:
 
 import os
 import json
-import uuid
 import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any
@@ -153,8 +152,6 @@ def ingest_context_event(self, inbox_id: str):
 
         # Decrypt event
         raw_text = decrypt_token(payload_enc)
-        if not raw_text:
-            raise ValueError(f"Failed to decrypt context_inbox payload for {inbox_id}")
         data = json.loads(raw_text)
 
         if platform == "jira":

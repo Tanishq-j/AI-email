@@ -14,6 +14,7 @@ import time
 import json
 import uuid
 import hashlib
+import tempfile
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, timedelta
@@ -266,14 +267,14 @@ def preview_document(doc_id: str, current_user: Dict[str, Any] = Depends(get_cur
         # Decrypt in memory
         content = ""
         try:
-            content = decrypt_token(row["content_enc"]) or "[Decryption error]"
+            content = decrypt_token(row["content_enc"])
         except Exception:
             content = "[Decryption error]"
 
         title = ""
         if row.get("title_enc"):
             try:
-                title = decrypt_token(row["title_enc"]) or ""
+                title = decrypt_token(row["title_enc"])
             except Exception:
                 pass
 
@@ -434,12 +435,32 @@ async def slack_events_webhook(request: Request):
     - Handles app_uninstalled and tokens_revoked by immediately purging workspace context.
     - In stored mode: writes encrypted event into context_inbox and returns 200 within 3s.
     """
-    from app.agents.platform_agent.slack import SlackConnector
-
     raw_body = await request.body()
+    if len(raw_body) > 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Payload too large")
+
     slack_sig = request.headers.get("X-Slack-Signature", "")
     slack_ts = request.headers.get("X-Slack-Request-Timestamp", "")
-    SlackConnector.verify_signature(raw_body, slack_sig, slack_ts)
+
+    # Replay tolerance: 5 minutes
+    try:
+        ts_val = int(slack_ts)
+        if abs(time.time() - ts_val) > 300:
+            raise HTTPException(status_code=400, detail="Expired timestamp")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid timestamp")
+
+    # Verify signature if secret configured
+    signing_secret = os.getenv("SLACK_SIGNING_SECRET", "")
+    if signing_secret:
+        sig_base = f"v0:{slack_ts}:{raw_body.decode('utf-8', errors='replace')}"
+        expected_sig = "v0=" + hmac.new(
+            signing_secret.encode("utf-8"),
+            sig_base.encode("utf-8"),
+            hashlib.sha256
+        ).hexdigest()
+        if not hmac.compare_digest(slack_sig, expected_sig):
+            raise HTTPException(status_code=401, detail="Invalid signature")
 
     try:
         payload = json.loads(raw_body.decode("utf-8"))

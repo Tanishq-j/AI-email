@@ -11,7 +11,7 @@ const Dashboard = () => {
     const fetchEmails = async () => {
       try {
         // Points to our FastAPI Gateway
-        const response = await axios.get(`${import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'}/process-email`);
+        const response = await axios.get('http://127.0.0.1:8000/process-email');
         console.log("✅ Fetched emails from backend:", response.data.emails?.length);
         setEmails(response.data.emails || []);
       } catch (error) {

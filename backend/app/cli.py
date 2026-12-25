@@ -1,7 +1,11 @@
 """
-Maileo Management CLI
-=====================
-Commands: prompts eval, context reembed/eval, crypto encrypt-existing/rotate.
+Maileo n8n Management CLI (Spec 02 §10.4)
+=========================================
+
+Commands:
+- python -m app.cli n8n bootstrap
+- python -m app.cli n8n reprovision [--capability X] [--connection ID] [--stale-only] [--dry-run]
+- python -m app.cli n8n verify [--fix] [--delete-orphans]
 """
 
 import os
@@ -10,7 +14,267 @@ import argparse
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from app.database import get_db_connection
+from app.n8n.client import N8nClient, N8nError
+from app.n8n.templates import get_template_version
+from app.broker.token_broker import ensure_executor_workflow
 
+N8N_WEBHOOK_SECRET = (os.getenv("N8N_WEBHOOK_SECRET") or "maileo_default_webhook_secret_dev")
+
+
+def cmd_n8n_bootstrap(args):
+    """
+    Idempotently creates the shared internal Header Auth credential in n8n
+    and stores its ID in system_settings.
+    """
+    print("=" * 60)
+    print("n8n Bootstrap: Shared Internal Header Auth Credential")
+    print("=" * 60)
+
+    client = N8nClient()
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        cur.execute("SELECT value FROM system_settings WHERE key = 'internal_webhook_auth_cred_id'")
+        existing = cur.fetchone()
+
+        cred_name = "maileo-internal-webhook-auth"
+        cred_data = {
+            "name": "X-Maileo-Secret",
+            "value": N8N_WEBHOOK_SECRET
+        }
+
+        cred_id = None
+        if existing:
+            cred_id = existing["value"]
+            print(f"Found existing credential ID in DB: {cred_id}. Verifying in n8n...")
+            try:
+                n8n_cred = client.get_credential(cred_id)
+                if n8n_cred:
+                    client.update_credential(cred_id, cred_name, cred_data)
+                    print(f"✅ Verified & updated internal credential {cred_id} in n8n.")
+                else:
+                    cred_id = None
+            except Exception:
+                cred_id = None
+
+        if not cred_id:
+            print("Creating new internal Header Auth credential in n8n...")
+            cred_id = client.create_credential("httpHeaderAuth", cred_name, cred_data)
+            cur.execute("""
+                INSERT INTO system_settings (key, value, updated_at)
+                VALUES ('internal_webhook_auth_cred_id', %s, now())
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+            """, (cred_id,))
+            if hasattr(conn, "commit"):
+                conn.commit()
+            print(f"✅ Created and stored internal credential ID: {cred_id}")
+
+        print("=" * 60)
+        return cred_id
+    finally:
+        conn.close()
+
+
+def cmd_n8n_reprovision(args):
+    """
+    Reprovision executor workflows against latest template versions.
+    """
+    print("=" * 60)
+    print(f"n8n Reprovision (dry_run={args.dry_run}, stale_only={args.stale_only})")
+    print("=" * 60)
+
+    client = N8nClient()
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        query = """
+            SELECT pw.*, pc.platform, pc.settings, pc.n8n_credential_id
+            FROM provisioned_workflows pw
+            JOIN platform_connections pc ON pw.connection_id = pc.id
+            WHERE pc.status = 'active'
+        """
+        params = []
+        if args.capability:
+            query += " AND pw.capability = %s"
+            params.append(args.capability)
+        if args.connection:
+            query += " AND pw.connection_id = %s"
+            params.append(args.connection)
+
+        cur.execute(query, tuple(params))
+        workflows = cur.fetchall()
+        print(f"Found {len(workflows)} active provisioned workflows in DB.")
+
+        for wf in workflows:
+            cap = wf["capability"]
+            current_ver = wf["template_version"]
+            latest_ver = get_template_version(cap)
+            is_stale = (current_ver != latest_ver)
+
+            if args.stale_only and not is_stale:
+                print(f"Skipping up-to-date workflow {wf['n8n_workflow_id']} ({cap})")
+                continue
+
+            print(f"Reprovisioning {cap} for connection {wf['connection_id']} (stale={is_stale})...")
+            if args.dry_run:
+                print("  [DRY RUN] Would render new workflow, activate, update DB, and delete old workflow.")
+                continue
+
+            # Connection dict for ensure_executor_workflow
+            conn_dict = {
+                "id": wf["connection_id"],
+                "organization_id": wf["organization_id"],
+                "platform": wf["platform"],
+                "settings": wf["settings"],
+                "n8n_credential_id": wf["n8n_credential_id"]
+            }
+            # Force reprovisioning by marking stale
+            cur.execute("UPDATE provisioned_workflows SET status = 'stale' WHERE id = %s", (wf["id"],))
+            if hasattr(conn, "commit"):
+                conn.commit()
+
+            new_pw = ensure_executor_workflow(conn_dict, cap, client, conn)
+            print(f"  ✅ Reprovisioned: new workflow ID {new_pw['n8n_workflow_id']}, path {new_pw['webhook_path']}")
+
+        print("=" * 60)
+    finally:
+        conn.close()
+
+
+def cmd_n8n_verify(args):
+    """
+    Verify synchronization between DB and n8n workflows/credentials.
+    """
+    print("=" * 60)
+    print("n8n Verify: Comparing DB records to n8n instance")
+    print("=" * 60)
+
+    client = N8nClient()
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+
+        # 1. Check internal credential
+        cur.execute("SELECT value FROM system_settings WHERE key = 'internal_webhook_auth_cred_id'")
+        int_cred = cur.fetchone()
+        if not int_cred:
+            print("❌ Internal auth credential ID missing in system_settings! Run 'n8n bootstrap'.")
+        else:
+            n8n_cred = client.get_credential(int_cred["value"])
+            if n8n_cred:
+                print(f"✅ Internal webhook credential {int_cred['value']} verified in n8n.")
+            else:
+                print(f"❌ Internal webhook credential {int_cred['value']} NOT FOUND in n8n.")
+                if args.fix:
+                    cmd_n8n_bootstrap(args)
+
+        # 2. Check provisioned workflows
+        cur.execute("""
+            SELECT pw.*, pc.status as conn_status, pc.platform, pc.settings, pc.n8n_credential_id
+            FROM provisioned_workflows pw
+            JOIN platform_connections pc ON pw.connection_id = pc.id
+        """)
+        workflows = cur.fetchall()
+        print(f"\nChecking {len(workflows)} provisioned workflows...")
+
+        for wf in workflows:
+            wf_id = wf["n8n_workflow_id"]
+            cap = wf["capability"]
+            latest_ver = get_template_version(cap)
+            is_stale = (wf["template_version"] != latest_ver)
+
+            n8n_wf = client.get_workflow(wf_id)
+            if not n8n_wf:
+                print(f"❌ Missing in n8n: {cap} workflow {wf_id} for conn {wf['connection_id']}")
+                if args.fix and wf["conn_status"] == "active":
+                    print(f"  Fixing: reprovisioning {cap}...")
+                    conn_dict = {
+                        "id": wf["connection_id"],
+                        "organization_id": wf["organization_id"],
+                        "platform": wf["platform"],
+                        "settings": wf["settings"],
+                        "n8n_credential_id": wf["n8n_credential_id"]
+                    }
+                    ensure_executor_workflow(conn_dict, cap, client, conn)
+            elif not n8n_wf.get("active", False):
+                print(f"⚠️ Inactive in n8n: {cap} workflow {wf_id}")
+                if args.fix:
+                    client.activate_workflow(wf_id)
+                    print(f"  Fixing: activated {wf_id}")
+            elif is_stale:
+                print(f"⚠️ Stale template: {cap} workflow {wf_id} (version {wf['template_version']} vs {latest_ver})")
+            else:
+                print(f"✅ Active & current: {cap} workflow {wf_id} ({wf['webhook_path']})")
+
+        # 3. Check and clean up orphaned workflows if requested
+        if args.delete_orphans:
+            try:
+                all_n8n_wfs = client.list_workflows()
+                db_wf_ids = {wf["n8n_workflow_id"] for wf in workflows}
+                orphans = [
+                    w for w in all_n8n_wfs
+                    if (w.get("name") or "").startswith("maileo/") and str(w.get("id")) not in db_wf_ids
+                ]
+                print(f"\nChecking orphans: found {len(orphans)} orphaned maileo/ workflows in n8n.")
+                for owf in orphans:
+                    owf_id = owf.get("id")
+                    print(f"🗑️ Deleting orphaned n8n workflow {owf_id} ({owf.get('name')})")
+                    client.delete_workflow(owf_id)
+            except Exception as e:
+                print(f"⚠️ Could not check/delete orphans: {e}")
+
+        print("=" * 60)
+    finally:
+        conn.close()
+
+
+def cmd_n8n_cleanup_all(args):
+    """
+    Deletes every maileo/ workflow and credential from the n8n instance (Spec 07 §6.3).
+    """
+    from app.n8n.client import N8nClient
+    from app.database import get_system_connection
+
+    print(f"n8n Cleanup All (dry_run={args.dry_run})")
+    client = N8nClient()
+    try:
+        workflows = client.list_workflows()
+        maileo_wfs = [
+            w for w in workflows 
+            if (w.get("name") or "").startswith("maileo/") or (w.get("name") or "") == "internal-auth"
+        ]
+        print(f"Found {len(maileo_wfs)} maileo workflows in n8n.")
+        for w in maileo_wfs:
+            w_id = w.get("id")
+            print(f"  {'[DRY RUN] Would delete' if args.dry_run else 'Deleting'} workflow {w_id} ({w.get('name')})")
+            if not args.dry_run:
+                client.delete_workflow(w_id)
+
+        credentials = client.list_credentials()
+        maileo_creds = [
+            c for c in credentials
+            if (c.get("name") or "").startswith("maileo_") or (c.get("name") or "") == "internal-auth"
+        ]
+        print(f"Found {len(maileo_creds)} maileo credentials in n8n.")
+        for c in maileo_creds:
+            c_id = c.get("id")
+            print(f"  {'[DRY RUN] Would delete' if args.dry_run else 'Deleting'} credential {c_id} ({c.get('name')})")
+            if not args.dry_run:
+                client.delete_credential(c_id)
+
+        if not args.dry_run:
+            conn = get_system_connection()
+            try:
+                cur = conn.cursor()
+                cur.execute("UPDATE provisioned_workflows SET status = 'retired';")
+                conn.commit()
+                print("Updated provisioned_workflows status to 'retired'.")
+            finally:
+                conn.close()
+
+        print("n8n cleanup completed successfully.")
+    except Exception as e:
+        print(f"n8n cleanup encountered error: {e}")
 
 
 def cmd_prompts_eval(args):
@@ -602,6 +866,33 @@ def cmd_crypto_rotate(args):
 def main():
     parser = argparse.ArgumentParser(description="Maileo CLI")
     subparsers = parser.add_subparsers(dest="subcommand", required=True)
+
+    # n8n subcommands
+    n8n_parser = subparsers.add_parser("n8n", help="n8n executor management")
+    n8n_sub = n8n_parser.add_subparsers(dest="n8n_action", required=True)
+
+    # bootstrap
+    bootstrap_p = n8n_sub.add_parser("bootstrap", help="Bootstrap internal webhook auth credential")
+    bootstrap_p.set_defaults(func=cmd_n8n_bootstrap)
+
+    # reprovision
+    reprovision_p = n8n_sub.add_parser("reprovision", help="Reprovision executor workflows")
+    reprovision_p.add_argument("--capability", help="Filter by capability")
+    reprovision_p.add_argument("--connection", help="Filter by connection ID")
+    reprovision_p.add_argument("--stale-only", action="store_true", help="Only reprovision stale templates")
+    reprovision_p.add_argument("--dry-run", action="store_true", help="Print actions without modifying n8n")
+    reprovision_p.set_defaults(func=cmd_n8n_reprovision)
+
+    # verify
+    verify_p = n8n_sub.add_parser("verify", help="Verify DB records against n8n")
+    verify_p.add_argument("--fix", action="store_true", help="Recreate missing workflows/credentials")
+    verify_p.add_argument("--delete-orphans", action="store_true", help="Delete orphaned maileo/ workflows")
+    verify_p.set_defaults(func=cmd_n8n_verify)
+
+    # cleanup-all (Spec 07 §6.3)
+    cleanup_p = n8n_sub.add_parser("cleanup-all", help="Delete all maileo workflows and credentials in n8n")
+    cleanup_p.add_argument("--dry-run", action="store_true", help="Print actions without modifying n8n")
+    cleanup_p.set_defaults(func=cmd_n8n_cleanup_all)
 
     # prompts subcommands (Spec 03b §9.4)
     prompts_parser = subparsers.add_parser("prompts", help="Prompt regression evaluation")

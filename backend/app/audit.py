@@ -155,7 +155,7 @@ def list_audit_events(
     try:
         cur = conn.cursor()
         query = ["SELECT id, organization_id, actor_user_id, actor_type, action, target_type, target_id, outcome, metadata, request_id, created_at FROM audit_log WHERE 1=1"]
-        params: List[Any] = []
+        params = []
 
         if organization_id:
             query.append("AND organization_id = %s")

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from app.database import get_db_connection, get_redis_client
 from app.broker.encryption import decrypt_token
-from app.context.embedder import get_embedder
+from app.context.embedder import get_embedder, cosine_similarity
 
 logger = logging.getLogger("maileo.context.retrieval")
 
@@ -228,14 +228,14 @@ def format_results(items: List[Dict[str, Any]], max_chars: int) -> ContextResult
             content = it["transient_text"]
         elif it.get("content_enc"):
             try:
-                content = decrypt_token(it["content_enc"]) or ""
+                content = decrypt_token(it["content_enc"])
             except Exception:
                 continue
 
         title = ""
         if it.get("title_enc"):
             try:
-                title = decrypt_token(it["title_enc"]) or ""
+                title = decrypt_token(it["title_enc"])
             except Exception:
                 pass
 

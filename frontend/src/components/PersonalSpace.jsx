@@ -3,13 +3,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { User, Shield, CheckCircle2, Clock, Terminal, Save, Sparkles, BrainCircuit, Bell, Mailbox, Plus } from 'lucide-react';
 import axios from 'axios';
 import { useEmails } from '../hooks/useEmails';
-import NotificationSettings from './NotificationSettings';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+const API_BASE = 'http://127.0.0.1:8000';
 
 export default function PersonalSpace() {
     const { emails } = useEmails();
-    const [mainTab, setMainTab] = useState('profile'); // 'profile' | 'notifications'
     const [profile, setProfile] = useState({
         name: 'Michael Jack',
         tone_preference: 'Professional',
@@ -76,63 +74,34 @@ export default function PersonalSpace() {
             animate={{ opacity: 1, y: 0 }}
             className="p-4 md:p-8 w-full max-w-[1800px] mx-auto min-h-full bg-bg font-sans"
         >
-            <header className="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
+            <header className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-4">
                 <div>
                     <h1 className="text-2xl font-bold tracking-tight text-text mb-1 flex items-center gap-2">
                         <User className="text-primary" size={24} />
                         Personal Space
                     </h1>
-                    <p className="text-text-2 text-sm font-medium">Manage your identity, AI preferences, and notification channels.</p>
+                    <p className="text-text-2 text-sm font-medium">Manage your identity, AI preferences, and dynamic context.</p>
                 </div>
                 <div className="flex items-center gap-3">
-                    {mainTab === 'profile' && (
-                        <button
-                            onClick={handleSave}
-                            disabled={saving}
-                            className={`px-5 py-2 rounded-lg font-bold text-xs shadow-sm transition-all flex items-center gap-2 ${showSuccess
-                                    ? 'bg-green-500 text-white'
-                                    : 'bg-primary hover:bg-primary/90 text-white'
-                                }`}
-                        >
-                            {saving ? (
-                                <span className="flex items-center gap-2"><Clock size={14} className="animate-spin" /> Saving...</span>
-                            ) : showSuccess ? (
-                                <span className="flex items-center gap-2"><CheckCircle2 size={14} /> Saved</span>
-                            ) : (
-                                <span className="flex items-center gap-2"><Save size={14} /> Save Profile</span>
-                            )}
-                        </button>
-                    )}
+                    <button
+                        onClick={handleSave}
+                        disabled={saving}
+                        className={`px-5 py-2 rounded-lg font-bold text-xs shadow-sm transition-all flex items-center gap-2 ${showSuccess
+                                ? 'bg-green-500 text-white'
+                                : 'bg-primary hover:bg-primary/90 text-white'
+                            }`}
+                    >
+                        {saving ? (
+                            <span className="flex items-center gap-2"><Clock size={14} className="animate-spin" /> Saving...</span>
+                        ) : showSuccess ? (
+                            <span className="flex items-center gap-2"><CheckCircle2 size={14} /> Saved</span>
+                        ) : (
+                            <span className="flex items-center gap-2"><Save size={14} /> Save Profile</span>
+                        )}
+                    </button>
                 </div>
             </header>
 
-            {/* Navigation Tabs */}
-            <div className="flex items-center gap-4 mb-6 border-b border-border text-sm">
-                <button
-                    onClick={() => setMainTab('profile')}
-                    className={`pb-2.5 font-semibold transition-colors border-b-2 -mb-[1px] ${
-                        mainTab === 'profile'
-                            ? 'border-primary text-text'
-                            : 'border-transparent text-text-3 hover:text-text-2'
-                    }`}
-                >
-                    Profile & AI Preferences
-                </button>
-                <button
-                    onClick={() => setMainTab('notifications')}
-                    className={`pb-2.5 font-semibold transition-colors border-b-2 -mb-[1px] ${
-                        mainTab === 'notifications'
-                            ? 'border-primary text-text'
-                            : 'border-transparent text-text-3 hover:text-text-2'
-                    }`}
-                >
-                    Notification Channels & Escalation
-                </button>
-            </div>
-
-            {mainTab === 'notifications' ? (
-                <NotificationSettings />
-            ) : (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
                 {/* Left Column: User Identity & AI Behavior */}
@@ -307,7 +276,6 @@ export default function PersonalSpace() {
                     </div>
                 </div>
             </div>
-            )}
         </motion.div>
     );
 }

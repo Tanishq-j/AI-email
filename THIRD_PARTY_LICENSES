@@ -1,4 +1,0 @@
-# Third-Party Licenses
-
-- **BAAI/bge-small-en-v1.5** (ONNX embedding model, 384-dim): MIT License.
-- **fastembed** (Qdrant): Apache-2.0 License.

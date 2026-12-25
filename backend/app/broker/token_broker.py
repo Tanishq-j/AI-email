@@ -22,6 +22,7 @@ from psycopg2.extras import RealDictCursor
 from app.database import get_db_connection
 from app.broker.encryption import encrypt_token, decrypt_token
 from app.broker.locks import connection_lock, BrokerBusy
+from app.n8n.client import N8nClient, N8nError, ensure_executor_workflow
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
@@ -155,10 +156,33 @@ async def refresh_google_tokens(refresh_token: str) -> Dict[str, Any]:
 
 
 async def refresh_atlassian_tokens(refresh_token: str) -> Dict[str, Any]:
-    """Delegate Atlassian (Jira) token refresh to the Platform Agent's JiraConnector."""
-    from app.agents.platform_agent.jira import JiraConnector
+    """Exchange Atlassian (Jira) refresh token for new access and rotating refresh token."""
+    url = "https://auth.atlassian.com/oauth/token"
+    payload = {
+        "grant_type": "refresh_token",
+        "client_id": ATLASSIAN_CLIENT_ID,
+        "client_secret": ATLASSIAN_CLIENT_SECRET,
+        "refresh_token": refresh_token,
+    }
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        try:
+            res = await client.post(url, json=payload)
+        except httpx.RequestError as e:
+            raise TransientProviderError(f"Network error refreshing Atlassian token: {e}")
 
-    return await JiraConnector.refresh_tokens(refresh_token)
+    if res.status_code in (400, 401):
+        raise CredentialRefreshFailed(f"Atlassian refresh rejected: {res.status_code} {res.text}")
+    elif res.status_code >= 500:
+        raise TransientProviderError(f"Atlassian 5xx during refresh: {res.status_code}")
+    elif res.status_code != 200:
+        raise CredentialRefreshFailed(f"Unexpected Atlassian token response: {res.status_code}")
+
+    data = res.json()
+    return {
+        "access_token": data["access_token"],
+        "expires_in": data.get("expires_in", 3600),
+        "refresh_token": data.get("refresh_token") # Atlassian rotates refresh tokens!
+    }
 
 
 async def get_valid_access_token(conn_id: str, min_ttl: int = 300, force: bool = False) -> str:
@@ -180,15 +204,9 @@ async def get_valid_access_token(conn_id: str, min_ttl: int = 300, force: bool =
         mark_needs_reconnect(conn_id, "provider_hard_expiry")
         raise CredentialNotUsable("needs_reconnect")
 
-    def _require_token(encrypted: Optional[str]) -> str:
-        tok = decrypt_token(encrypted)
-        if not tok:
-            raise CredentialNotUsable("invalid_token")
-        return tok
-
     # Slack bot token has no expiry
     if conn.get("access_token_expires_at") is None and not force:
-        return _require_token(conn["encrypted_access_token"])
+        return decrypt_token(conn["encrypted_access_token"])
 
     # Fresh token check
     if not force and conn.get("access_token_expires_at"):
@@ -196,28 +214,26 @@ async def get_valid_access_token(conn_id: str, min_ttl: int = 300, force: bool =
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         if expires_at - now > timedelta(seconds=min_ttl):
-            return _require_token(conn["encrypted_access_token"])
+            return decrypt_token(conn["encrypted_access_token"])
 
     # Must refresh under lock
     lock_key = f"lock:conn:{conn_id}:refresh"
     async with connection_lock(lock_key, ttl=30, wait=15):
         # Reload after acquiring lock
         conn = load_connection(conn_id)
-        if not conn:
-            raise CredentialNotUsable("disconnected")
         if not force and conn.get("access_token_expires_at"):
             expires_at = conn["access_token_expires_at"]
             if expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=timezone.utc)
             if expires_at - now > timedelta(seconds=min_ttl):
-                return _require_token(conn["encrypted_access_token"])
+                return decrypt_token(conn["encrypted_access_token"])
 
         # Perform refresh
         platform = conn["platform"]
         refresh_token = decrypt_token(conn.get("encrypted_refresh_token"))
         if not refresh_token:
             if platform == "slack":
-                return _require_token(conn["encrypted_access_token"])
+                return decrypt_token(conn["encrypted_access_token"])
             mark_needs_reconnect(conn_id, "no_refresh_token")
             raise CredentialNotUsable("needs_reconnect")
 
@@ -278,15 +294,25 @@ async def get_valid_access_token(conn_id: str, min_ttl: int = 300, force: bool =
         return new_tokens["access_token"]
 
 
-async def provision_connection(
+def ensure_n8n_credential_synced(
     conn: Dict[str, Any],
+    access_token: str,
+    n8n_client: Optional[N8nClient] = None,
     db_conn=None
-) -> bool:
+) -> str:
     """
-    Mark a connection active for DirectExecutor (Spec 07 §6.3).
-    Idempotent. Safe to retry.
+    Ensure the access token is synchronized into n8n as an httpHeaderAuth credential (Spec 02 §9.3).
+    Returns n8n_credential_id.
     """
+    client = n8n_client or N8nClient()
     conn_id = str(conn["id"])
+    org_id = str(conn["organization_id"])
+    platform = conn["platform"]
+
+    token_hash = hashlib.sha256(access_token.encode("utf-8")).hexdigest()[:16]
+    cred_id = conn.get("n8n_credential_id")
+    synced_hash = conn.get("n8n_synced_token_hash")
+
     close_db = False
     if db_conn is None:
         db_conn = get_db_connection()
@@ -294,6 +320,118 @@ async def provision_connection(
 
     try:
         cur = db_conn.cursor()
+        cred_name = f"maileo-{conn_id}-{platform}"
+        cred_data = {
+            "name": "Authorization",
+            "value": f"Bearer {access_token}"
+        }
+
+        if not cred_id:
+            # Create brand new credential in n8n
+            new_cred_id = client.create_credential("httpHeaderAuth", cred_name, cred_data)
+            cur.execute("""
+                UPDATE platform_connections
+                SET n8n_credential_id = %s,
+                    n8n_synced_token_hash = %s,
+                    n8n_credential_synced_at = now(),
+                    updated_at = now()
+                WHERE id = %s
+            """, (new_cred_id, token_hash, conn_id))
+
+            cur.execute("""
+                INSERT INTO credential_provisioning_log (
+                    organization_id, connection_id, event, n8n_credential_id
+                ) VALUES (%s, %s, 'credential_created', %s)
+            """, (org_id, conn_id, new_cred_id))
+
+            if hasattr(db_conn, "commit"):
+                db_conn.commit()
+            return new_cred_id
+
+        elif token_hash != synced_hash:
+            # Hash changed -> update credential in n8n
+            try:
+                client.update_credential(cred_id, cred_name, cred_data)
+            except N8nError as e:
+                if e.status_code == 404:
+                    # Recreate if deleted in n8n
+                    cred_id = client.create_credential("httpHeaderAuth", cred_name, cred_data)
+                else:
+                    raise
+
+            cur.execute("""
+                UPDATE platform_connections
+                SET n8n_credential_id = %s,
+                    n8n_synced_token_hash = %s,
+                    n8n_credential_synced_at = now(),
+                    updated_at = now()
+                WHERE id = %s
+            """, (cred_id, token_hash, conn_id))
+
+            cur.execute("""
+                INSERT INTO credential_provisioning_log (
+                    organization_id, connection_id, event, n8n_credential_id
+                ) VALUES (%s, %s, 'credential_synced', %s)
+            """, (org_id, conn_id, cred_id))
+
+            if hasattr(db_conn, "commit"):
+                db_conn.commit()
+            return cred_id
+
+        return cred_id
+    finally:
+        if close_db:
+            db_conn.close()
+
+
+async def provision_connection(
+    conn: Dict[str, Any],
+    n8n_client: Optional[N8nClient] = None,
+    db_conn=None
+) -> bool:
+    """
+    Provision n8n credential and thin proxy executor workflows for connection (Spec 02 §9.4).
+    Idempotent. Safe to retry.
+    """
+    client = n8n_client or N8nClient()
+    conn_id = str(conn["id"])
+    org_id = str(conn["organization_id"])
+    close_db = False
+    if db_conn is None:
+        db_conn = get_db_connection()
+        close_db = True
+
+    try:
+        cur = db_conn.cursor()
+
+        # When using direct executor, n8n provisioning is a complete no-op (Spec 07 §6.3)
+        if (os.getenv("EXECUTOR_BACKEND") or "direct").lower() == "direct":
+            cur.execute("""
+                UPDATE platform_connections
+                SET status = 'active',
+                    status_detail = NULL,
+                    updated_at = now()
+                WHERE id = %s AND status IN ('pending', 'error')
+            """, (conn_id,))
+            if hasattr(db_conn, "commit"):
+                db_conn.commit()
+            return True
+
+        # 1. Ensure valid access token & sync credential
+        token = await get_valid_access_token(conn_id)
+        cred_id = ensure_n8n_credential_synced(conn, token, client, db_conn)
+        conn["n8n_credential_id"] = cred_id
+
+        # 2. Provision executor workflow for each granted capability
+        capabilities = conn.get("capabilities", [])
+        for cap in capabilities:
+            if cap == "jira":
+                # Jira executor needs cloud_id; if not chosen yet, leave for settings save
+                if not conn.get("settings", {}).get("cloud_id"):
+                    continue
+            ensure_executor_workflow(conn, cap, client, db_conn)
+
+        # 3. If everything succeeded and was pending/error, set to active
         cur.execute("""
             UPDATE platform_connections
             SET status = 'active',
@@ -301,9 +439,27 @@ async def provision_connection(
                 updated_at = now()
             WHERE id = %s AND status IN ('pending', 'error')
         """, (conn_id,))
+
         if hasattr(db_conn, "commit"):
             db_conn.commit()
         return True
+
+    except Exception as e:
+        cur.execute("""
+            UPDATE platform_connections
+            SET status = 'error',
+                status_detail = %s,
+                updated_at = now()
+            WHERE id = %s
+        """, (str(e)[:250], conn_id))
+        cur.execute("""
+            INSERT INTO credential_provisioning_log (
+                organization_id, connection_id, event, error_detail
+            ) VALUES (%s, %s, 'provision_failed', %s)
+        """, (org_id, conn_id, str(e)[:250]))
+        if hasattr(db_conn, "commit"):
+            db_conn.commit()
+        raise
     finally:
         if close_db:
             db_conn.close()

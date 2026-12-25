@@ -30,7 +30,7 @@ RE_CARD_CANDIDATE = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
 
 # Regex patterns for replies and signatures
 RE_QUOTED_LINE = re.compile(r"^\s*>.*$", re.MULTILINE)
-RE_ORIGINAL_MSG = re.compile(r"(?im)(?:^-{2,}\s*(?:original|forwarded) message\s*-{2,}|^on\s+[^\n]+wrote\s*:|^from:\s*[^\n]+\r?\nsent:\s*[^\n]+)")
+RE_ORIGINAL_MSG = re.compile(r"(?i)(?:-+\s*original message\s*-+|on\s+.+?wrote\s*:|from:\s*.+?subject:)", re.DOTALL)
 RE_SIGNATURE = re.compile(
     r"(?i)(?:^--\s*$|sent from my (?:iphone|galaxy|ipad|mobile)|get outlook for (?:ios|android)).*$",
     re.MULTILINE | re.DOTALL
@@ -109,9 +109,9 @@ def clean_email_body(text: str) -> str:
     # Strip quoted reply lines
     cleaned = RE_QUOTED_LINE.sub("", text)
 
-    # Strip trailing "Original Message" blocks if present (never wipe from index 0)
+    # Strip trailing "Original Message" blocks if present
     orig_match = RE_ORIGINAL_MSG.search(cleaned)
-    if orig_match and orig_match.start() > 0:
+    if orig_match and orig_match.start() >= 0:
         cleaned = cleaned[:orig_match.start()]
 
     # Strip signature markers

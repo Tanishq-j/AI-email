@@ -15,6 +15,7 @@ and that their declared security class matches their dependencies.
 
 from typing import Dict, List, Tuple, Any
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 
 # Comprehensive mapping of (METHOD, PATH) -> security class
 ROUTE_POLICY: Dict[Tuple[str, str], str] = {
@@ -27,7 +28,6 @@ ROUTE_POLICY: Dict[Tuple[str, str], str] = {
     ("GET", "/docs/oauth2-redirect"): "public",
     ("GET", "/redoc"): "public",
     ("POST", "/auth/google/login"): "public",
-    ("POST", "/auth/dev-session"): "public",
     ("GET", "/auth/signup/status"): "public",
     ("GET", "/api/v1/signup/status"): "public",
     ("POST", "/auth/refresh"): "public",
@@ -82,12 +82,6 @@ ROUTE_POLICY: Dict[Tuple[str, str], str] = {
     ("GET", "/api/v1/connections/{id}/jira/projects"): "org_scoped",
     ("GET", "/api/v1/actions/{action_id}"): "org_scoped",
     ("POST", "/api/v1/actions/{id}/resolve"): "org_scoped",
-    ("POST", "/api/v1/projects"): "org_scoped",
-    ("GET", "/api/v1/projects"): "org_scoped",
-    ("GET", "/api/v1/projects/{project_id}"): "org_scoped",
-    ("GET", "/api/v1/tasks"): "org_scoped",
-    ("PATCH", "/api/v1/tasks/{task_id}"): "org_scoped",
-    ("GET", "/api/v1/schedule-items"): "org_scoped",
     ("GET", "/api/v1/context/sources"): "org_scoped",
     ("POST", "/api/v1/context/sources"): "org_scoped",
     ("PATCH", "/api/v1/context/sources/{source_id}"): "org_scoped",

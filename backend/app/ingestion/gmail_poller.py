@@ -126,15 +126,6 @@ def _extract_attachment_summaries(payload: Dict[str, Any]) -> str:
                 summaries.append(f"[PDF: {filename} ({size} bytes)]")
         elif mime.startswith("image/"):
             summaries.append(f"[Image: {filename} ({mime}, {size} bytes)]")
-        elif filename != "unnamed" and mime in ("text/plain", "text/csv", "application/json"):
-            if data_b64:
-                try:
-                    raw_text = base64.urlsafe_b64decode(data_b64.encode("ascii")).decode("utf-8", errors="replace").strip()
-                    summaries.append(f"[Attachment: {filename}]\n{raw_text[:1500]}" if raw_text else f"[Attachment: {filename} (0 text chars)]")
-                except Exception as e:
-                    summaries.append(f"[Attachment: {filename} (parse error: {e})]")
-            else:
-                summaries.append(f"[Attachment: {filename} ({size} bytes)]")
 
         for child in part.get("parts") or []:
             _walk(child)

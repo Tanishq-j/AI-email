@@ -18,7 +18,7 @@ Key Rotation Support:
 import os
 import hashlib
 from typing import Optional, Union, List, Tuple
-from cryptography.fernet import Fernet, MultiFernet
+from cryptography.fernet import Fernet, MultiFernet, InvalidToken
 from dotenv import load_dotenv
 
 load_dotenv()

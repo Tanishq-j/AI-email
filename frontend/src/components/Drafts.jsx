@@ -49,42 +49,31 @@ export default function Drafts() {
     
     try {
       if (selectedTime[id] && draft.type === 'Scheduling Proposal') {
-        // Save the chosen time slot in the database
+        const n8nWebhook = "http://localhost:5678/webhook/meeting-logic";
+        
+        // 0. Proactively save the chosen time slot in the database
         await axios.patch(`${API_BASE}/email-actions/${draft.email_action_id}/set-time`, {
           scheduled_time: selectedTime[id]
         });
 
-        // Execute draft via backend dispatcher
-        const res = await axios.post(`${API_BASE}/execute-draft/${id}`);
-        if (res.data?.status === 'queued') {
-          toast("Sending… queued for background dispatch", { icon: "⏳", id: t });
-        } else if (res.data?.status === 'succeeded' || res.data?.status === 'success') {
-          toast.success("Meeting confirmed and reply dispatched!", { id: t });
-        } else if (res.data?.status === 'send_unknown' || res.data?.status === 'outcome_unknown') {
-          toast("Reply sent but delivery unconfirmed. Check your sent folder.", { icon: "⚠️", id: t });
-        } else if (res.data?.status === 'blocked') {
-          toast.error("Blocked: No active Gmail connection. Connect Google in Settings.", { id: t });
-        } else {
-          toast.error("Execution failed: " + (res.data?.error || "Error dispatching"), { id: t });
-        }
+        // 1. Trigger the n8n logic
+        await axios.post(n8nWebhook, {
+          email_action_id: draft.email_action_id,
+          action: "confirm",
+          start_time: selectedTime[id],
+          recipient: draft.recipient
+        });
+
+        await axios.post(`${API_BASE}/execute-draft/${id}`);
+        toast.success("Meeting confirmed! Syncing with calendar...", { id: t });
       } else {
-        const res = await axios.post(`${API_BASE}/execute-draft/${id}`);
-        if (res.data?.status === 'queued') {
-          toast("Sending… queued for background dispatch", { icon: "⏳", id: t });
-        } else if (res.data?.status === 'succeeded' || res.data?.status === 'success') {
-          toast.success("Draft dispatched successfully!", { id: t });
-        } else if (res.data?.status === 'send_unknown' || res.data?.status === 'outcome_unknown') {
-          toast("Reply sent but delivery unconfirmed. Check your sent folder.", { icon: "⚠️", id: t });
-        } else if (res.data?.status === 'blocked') {
-          toast.error("Blocked: No active Gmail connection. Connect Google in Settings.", { id: t });
-        } else {
-          toast.error("Execution failed: " + (res.data?.error || "Error dispatching"), { id: t });
-        }
+        await axios.post(`${API_BASE}/execute-draft/${id}`);
+        toast.success("Draft dispatched successfully!", { id: t });
       }
       fetchContent();
     } catch (err) {
       console.error("Execution error:", err);
-      toast.error(err.response?.data?.detail || "Execution pipeline error.", { id: t });
+      toast.error("Execution pipeline error.", { id: t });
     } finally {
       setIsExecuting(prev => ({ ...prev, [id]: false }));
     }
@@ -146,13 +135,13 @@ export default function Drafts() {
   const handleMeetingAction = async (action, item) => {
     const t = toast.loading(`${action === 'cancel' ? 'Cancelling' : action === 'confirm' ? 'Confirming' : 'Initiating Reschedule'}...`);
     try {
-      const apiBase = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
-      await axios.post(`${apiBase}/api/v1/meetings/lifecycle`, {
+      const n8nWebhook = "http://localhost:5678/webhook/meeting-logic";
+      await axios.post(n8nWebhook, {
         email_action_id: item.id,
         google_event_id: item.google_event_id,
         action: action,
-        start_time: item.scheduled_time,
-        recipient: item.sender,
+        start_time: item.scheduled_time, 
+        recipient: item.sender, 
       });
       
       toast.success(`Meeting ${action === 'cancel' ? 'cancelled' : action === 'confirm' ? 'confirmed' : 'marked for rescheduling'}.`, { id: t });
@@ -247,26 +236,6 @@ export default function Drafts() {
                               {tag}
                             </span>
                           ))}
-                          {draft.status === 'send_queued' && (
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-sky-400 bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 rounded-md animate-pulse">
-                              Sending…
-                            </span>
-                          )}
-                          {draft.status === 'send_failed' && (
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-red-500 bg-red-500/10 border border-red-500/20 px-2 py-0.5 rounded-md">
-                              Send Failed
-                            </span>
-                          )}
-                          {draft.status === 'send_unknown' && (
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-amber-500 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-md">
-                              Outcome Unknown
-                            </span>
-                          )}
-                          {draft.status === 'send_blocked' && (
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 px-2 py-0.5 rounded-md">
-                              Blocked
-                            </span>
-                          )}
                         </div>
                         <h3 className="font-bold text-[15px] text-text truncate group-hover:text-primary transition-colors">
                           {draft.subject}
@@ -331,7 +300,7 @@ export default function Drafts() {
                       ) : (
                         <Send size={16} className="mr-2 group-hover/btn:translate-x-1 group-hover/btn:-translate-y-0.5 transition-transform" /> 
                       )}
-                      {isExecuting[draft.id] ? 'Executing Command...' : (draft.status === 'send_queued' ? 'Sending…' : (selectedTime[draft.id] ? 'Confirm & Dispatch' : (draft.type === 'Scheduling Proposal' ? 'Select Slot to Proceed' : (draft.status === 'send_failed' ? 'Retry Dispatch' : draft.status === 'send_blocked' ? 'Retry (Check Connection)' : draft.status === 'send_unknown' ? 'Retry Action' : 'Dispatch Draft'))))}
+                      {isExecuting[draft.id] ? 'Executing Command...' : (selectedTime[draft.id] ? 'Confirm & Dispatch' : (draft.type === 'Scheduling Proposal' ? 'Select Slot to Proceed' : 'Dispatch Draft'))}
                     </button>
                     
                     <div className="flex gap-2.5">

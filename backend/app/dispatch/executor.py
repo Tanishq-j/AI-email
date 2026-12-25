@@ -1,10 +1,12 @@
 """
-Action Executor: Direct HTTP Executor (Spec 02 §11, Spec 07 §6)
-===============================================================
+Action Executors: n8n and Direct HTTP Executor (Spec 02 §11, Spec 07 §6)
+========================================================================
 
 Provides:
+- N8nExecutor: Posts validated wire envelope to internal n8n thin proxy webhook.
 - DirectExecutor: Executes HTTP requests directly against provider APIs with broker-issued tokens.
-- get_executor(): Factory returning DirectExecutor.
+  Eliminates n8n memory footprint, reduces latency, and removes secondary credential storage.
+- get_executor(): Factory selecting executor based on EXECUTOR_BACKEND ('direct' | 'n8n').
 """
 
 import os
@@ -14,28 +16,17 @@ import httpx
 from typing import Dict, Any, Optional
 
 from app.dispatch.models import ExecutorRequest, RawPlatformResponse, ActionExecutor
+from app.n8n.templates import validate_api_path, validate_http_method
 from app.broker.token_broker import get_valid_access_token, load_connection
 
 logger = logging.getLogger("maileo.dispatch")
 
+N8N_BASE_URL = (os.getenv("N8N_BASE_URL") or "http://localhost:5678").rstrip("/")
+N8N_WEBHOOK_SECRET = (os.getenv("N8N_WEBHOOK_SECRET") or "maileo_default_webhook_secret_dev")
 EXECUTOR_BACKEND = (os.getenv("EXECUTOR_BACKEND") or "direct").lower()
 
 # Allowlisted response headers forwarded to RawPlatformResponse
 ALLOWLISTED_RESPONSE_HEADERS = {"retry-after", "content-type", "x-rate-limit-remaining", "x-rate-limit-reset"}
-ALLOWED_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
-
-
-def validate_api_path(path: str) -> None:
-    """Strict path validation preventing SSRF, traversal, and protocol injection."""
-    if not path or not path.startswith("/"):
-        raise ValueError(f"API path must start with '/': {path!r}")
-    if ".." in path or "\\" in path or "@" in path or "://" in path or any(ord(c) < 32 for c in path):
-        raise ValueError(f"Unsafe characters in API path: {path!r}")
-
-
-def validate_http_method(method: str) -> None:
-    if not method or method.upper() not in ALLOWED_HTTP_METHODS:
-        raise ValueError(f"Disallowed HTTP method: {method!r}")
 
 
 # ── Base Exceptions for Dispatcher Parity ────────────────────────────────────
@@ -50,6 +41,20 @@ class ExecutorPostSendError(Exception):
     pass
 
 
+class N8nUnavailableError(ExecutorUnavailableError):
+    pass
+
+
+class N8nPostSendError(ExecutorPostSendError):
+    pass
+
+
+class N8nMisconfiguredError(Exception):
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
+
+
 class DirectUnavailableError(ExecutorUnavailableError):
     pass
 
@@ -58,31 +63,74 @@ class DirectPostSendError(ExecutorPostSendError):
     pass
 
 
+# ── 1. N8n Executor Implementation ──────────────────────────────────────────
+
+class N8nExecutor(ActionExecutor):
+    def __init__(self, base_url: Optional[str] = None, webhook_secret: Optional[str] = None):
+        self.base_url = (base_url or N8N_BASE_URL).rstrip("/")
+        self.webhook_secret = webhook_secret or N8N_WEBHOOK_SECRET
+
+    async def execute(self, req: ExecutorRequest, webhook_path: str = "") -> RawPlatformResponse:
+        validate_api_path(req.http.path)
+        validate_http_method(req.http.method)
+
+        target_url = f"{self.base_url}/webhook/{webhook_path.lstrip('/')}"
+        headers = {
+            "X-Maileo-Secret": self.webhook_secret,
+            "Content-Type": "application/json"
+        }
+        payload = req.model_dump()
+        timeout = httpx.Timeout(connect=3.0, read=35.0, write=10.0, pool=5.0)
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            try:
+                res = await client.post(target_url, json=payload, headers=headers)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                raise N8nUnavailableError(f"Failed to connect to n8n: {e}")
+            except (httpx.ReadTimeout, httpx.WriteTimeout, httpx.NetworkError) as e:
+                raise N8nPostSendError(f"Network error after sending to n8n: {e}")
+
+        if res.status_code in (401, 403, 404):
+            raise N8nMisconfiguredError(f"n8n webhook returned {res.status_code}", res.status_code)
+
+        if res.status_code >= 500:
+            raise N8nPostSendError(f"n8n internal server error {res.status_code}")
+
+        try:
+            data = res.json()
+            return RawPlatformResponse(**data)
+        except Exception as e:
+            raise N8nPostSendError(f"Invalid JSON response from n8n executor: {e}")
+
+
 # ── 2. Direct Executor Implementation (Spec 07 §6) ───────────────────────────
 
 class DirectExecutor(ActionExecutor):
     """
     Direct HTTP Executor (Spec 07 §6.1).
     Executes actions directly against provider APIs with broker-issued tokens.
+    Guarantees strict contract equivalence with N8nExecutor.
     """
 
     PROVIDER_BASE_URLS = {
         "gmail": (os.getenv("GMAIL_API_BASE_URL") or "https://gmail.googleapis.com").rstrip("/"),
         "calendar": "https://www.googleapis.com/calendar/v3",
         "google_calendar": "https://www.googleapis.com/calendar/v3",
+        "slack": "https://slack.com/api",
     }
 
     def __init__(self, http_client: Optional[httpx.AsyncClient] = None):
         self._custom_client = http_client
 
     def _resolve_base_url(self, capability: str, connection_id: str) -> str:
-        if capability in ("slack", "jira"):
-            from app.agents.platform_agent import get_connector
-
-            try:
-                return get_connector(capability).resolve_base_url(connection_id)
-            except Exception as e:
-                raise DirectUnavailableError(str(e))
+        if capability == "jira":
+            conn = load_connection(connection_id)
+            if not conn:
+                raise DirectUnavailableError(f"Connection {connection_id} not found for Jira")
+            cloud_id = conn.get("settings", {}).get("cloud_id")
+            if not cloud_id:
+                raise DirectUnavailableError(f"Jira connection {connection_id} missing cloud_id in settings")
+            return f"https://api.atlassian.com/ex/jira/{cloud_id}"
 
         base = self.PROVIDER_BASE_URLS.get(capability)
         if not base:
@@ -216,5 +264,8 @@ class DirectExecutor(ActionExecutor):
 # ── 3. Factory Function ──────────────────────────────────────────────────────
 
 def get_executor() -> ActionExecutor:
-    """Returns the DirectExecutor implementation."""
+    """Returns the configured ActionExecutor implementation based on EXECUTOR_BACKEND."""
+    backend = (os.getenv("EXECUTOR_BACKEND") or EXECUTOR_BACKEND).lower()
+    if backend == "n8n":
+        return N8nExecutor()
     return DirectExecutor()

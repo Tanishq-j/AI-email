@@ -28,7 +28,7 @@ logger = logging.getLogger("maileo.ai.client")
 
 # Environment configurations
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL = (os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b")
+GROQ_MODEL = (os.getenv("GROQ_MODEL") or "llama-3.3-70b-versatile")
 GROQ_RPM = int((os.getenv("GROQ_RPM") or "30"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -217,13 +217,10 @@ class GroqProvider(BaseProvider):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         }
-        sys_content = system_prompt
-        if "json" not in sys_content.lower() and "json" not in user_prompt.lower():
-            sys_content = f"{sys_content}\n\nRespond ONLY with a valid JSON object."
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": sys_content},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
             ],
             "temperature": 0.0,
@@ -345,29 +342,19 @@ class RuleBasedProvider(BaseProvider):
         """
         lower = user_prompt.lower()
         if task == "classify":
-            # Check promotional / marketing / newsletter signals BEFORE urgent keywords
-            # so fake-urgency marketing ("URGENT: 50% off alert") is never flagged Urgent_Fire.
-            promo_signals = [
-                "unsubscribe", "% off", "discount", "flash sale", "limited time",
-                "coupon", "promo code", "special offer", "exclusive deal",
-                "buy now", "shop now", "marketing@", "newsletter@", "offers@",
-                "demo", "pricing", "webinar", "black friday", "cyber monday"
-            ]
-            if any(w in lower for w in promo_signals):
-                category = "Cold_Outreach"
-                urgency = 10
-            elif any(w in lower for w in ["outage", "down", "emergency", "incident", "critical", "urgent", "broken", "p0", "sev1", "breach", "blocker", "ci gate", "pipeline failed", "build failed", "hotfix", "escalation", "constraint violation", "leakage"]):
+            # Keyword heuristics
+            if any(w in lower for w in ["outage", "down", "emergency", "incident", "critical", "urgent", "broken"]):
                 category = "Urgent_Fire"
                 urgency = 85
-            elif "subject: fyi:" in lower or any(w in lower for w in ["newsletter", "weekly digest", "monthly digest", "view in browser"]):
-                category = "FYI_Read"
-                urgency = 15
-            elif any(w in lower for w in ["feedback needed", "pull request", "pr #", "investigate", "review", "todo", "action", "task", "approve"]):
-                category = "Action_Required"
-                urgency = 55
-            elif any(w in lower for w in ["meeting", "calendar", "reschedule", "availability", "zoom", "google meet", "slot"]):
+            elif any(w in lower for w in ["meeting", "schedule", "calendar", "sync", "reschedule", "availability"]):
                 category = "Scheduling"
                 urgency = 50
+            elif any(w in lower for w in ["unsubscribe", "sale", "demo", "pricing", "discount"]):
+                category = "Cold_Outreach"
+                urgency = 10
+            elif any(w in lower for w in ["review", "todo", "action", "task", "approve"]):
+                category = "Action_Required"
+                urgency = 55
             else:
                 category = "FYI_Read"
                 urgency = 15

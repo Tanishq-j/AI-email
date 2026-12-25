@@ -11,6 +11,7 @@ import time
 
 from app.graph import graph_app
 from app.agent_state import GraphState
+from app.dispatcher import dispatch_command
 from app.vision_parser import parse_vision_analysis, format_vision_card
 from app.routers.monitor import router as monitor_router
 from app.auth_routes import router as auth_router
@@ -20,13 +21,13 @@ from app.routers.actions import router as actions_router
 from app.context.routes import router as context_router, webhook_router
 from app.audit import router as audit_router
 from app.retention.routes import router as retention_router
-from app.routers.notifications import router as notifications_router
 from app.routers.notifications import router as notifications_router, acknowledge_signed_token
-from app.routers.projects import router as projects_router
 from app.middleware import SecurityAndCorrelationMiddleware
 from app.broker.encryption import encrypt_content, decrypt_content, encrypt_token, decrypt_token
 from app.ingestion import process_incoming_email, start_gmail_poller, stop_gmail_poller
 from app.database import get_db_connection
+
+LEGACY_N8N_PATH_ENABLED = (os.getenv("LEGACY_N8N_PATH_ENABLED") or "false").lower() == "true"
 from app.auth import get_current_user, get_organization_id, require_superadmin
 from app.audit import audit
 from dotenv import load_dotenv
@@ -57,15 +58,23 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Smart Email Assistant Gateway", version="1.0.0", lifespan=lifespan)
 
-# Configure CORS from FRONTEND_URL (comma-separated) with local dev fallback
-_cors_origins = [
-    u.strip()
-    for u in (os.getenv("FRONTEND_URL") or "http://localhost:5173,http://127.0.0.1:5173").split(",")
-    if u.strip()
-]
+# Add request logging middleware
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    log_file = "requests.log"
+    msg = f"{time.ctime()} | {request.method} {request.url}\n"
+    print(f"[REQLOG] {msg.strip()}")
+    try:
+        with open(log_file, "a") as f:
+            f.write(msg)
+    except:
+        pass
+    return await call_next(request)
+
+# Explicitly allow Vite development port
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_cors_origins,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], 
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -97,7 +106,6 @@ app.include_router(retention_router)
 
 # --- Notification Channels router (Spec 02b) ---
 app.include_router(notifications_router)
-app.include_router(projects_router)
 from app.demo_routes import spec_router as demo_spec_router
 app.include_router(demo_spec_router)
 
@@ -243,6 +251,9 @@ def process_email_endpoint(email: EmailInput, background_tasks: BackgroundTasks)
         email.model_dump()
     )
 
+    if LEGACY_N8N_PATH_ENABLED and default_org_id:
+        background_tasks.add_task(dispatch_command, result["command_package"], str(default_org_id))
+
     return result
 
 @app.get("/process-email")
@@ -252,10 +263,10 @@ def get_processed_emails(organization_id: str = Depends(get_organization_id)):
     Now scoped to the authenticated user's organization.
     """
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         cursor.execute(
-            "SELECT * FROM email_actions WHERE organization_id = %s ORDER BY COALESCE(email_received_at, created_at) DESC LIMIT 100",
+            "SELECT * FROM email_actions WHERE organization_id = %s ORDER BY COALESCE(email_received_at, created_at) DESC LIMIT 50",
             (organization_id,)
         )
         rows = cursor.fetchall()
@@ -338,7 +349,7 @@ class SchedulingUpdate(BaseModel):
 @app.get("/drafts")
 def get_drafts(organization_id: str = Depends(get_organization_id)):
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         cursor.execute(
             "SELECT * FROM draft_replies WHERE organization_id = %s AND status IN ('Pending', 'send_failed', 'send_unknown', 'send_blocked', 'send_queued') ORDER BY created_at DESC",
@@ -365,13 +376,11 @@ def get_drafts(organization_id: str = Depends(get_organization_id)):
 
 @app.post("/drafts")
 def create_draft(draft: DraftCreate, organization_id: str = Depends(get_organization_id)):
-    conn = None
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
-        content_text = (draft.content or "").strip() or f"Hi,\n\nThank you for your email regarding \"{draft.subject}\". I am reviewing this and will follow up shortly.\n\nBest regards"
-        enc_content = encrypt_content(content_text)
-        enc_reasoning = encrypt_content(draft.reasoning or "")
+        enc_content = encrypt_content(draft.content)
+        enc_reasoning = encrypt_content(draft.reasoning)
         cursor.execute("""
             INSERT INTO draft_replies (email_action_id, content, recipient, subject, type, tags, reasoning, suggested_slots, organization_id)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
@@ -381,15 +390,14 @@ def create_draft(draft: DraftCreate, organization_id: str = Depends(get_organiza
         return {"status": "success", "id": new_id}
     except Exception as e:
         print(f"Draft create error: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to create draft: {e}")
+        return {"status": "error", "message": str(e)}
     finally:
-        if conn:
-            conn.close()
+        if 'conn' in locals(): conn.close()
 
 @app.put("/drafts/{draft_id}")
 def update_draft(draft_id: int, draft: DraftUpdate, organization_id: str = Depends(get_organization_id)):
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
         enc_content = encrypt_content(draft.content)
         cursor.execute("UPDATE draft_replies SET content = %s WHERE id = %s AND organization_id = %s", (enc_content, draft_id, organization_id))
@@ -413,11 +421,9 @@ def update_draft(draft_id: int, draft: DraftUpdate, organization_id: str = Depen
 @app.delete("/drafts/{draft_id}")
 def delete_draft(draft_id: int, organization_id: str = Depends(get_organization_id)):
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
         cursor.execute("DELETE FROM draft_replies WHERE id = %s AND organization_id = %s", (draft_id, organization_id))
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Draft not found")
         conn.commit()
         audit(
             actor_type="user",
@@ -429,8 +435,6 @@ def delete_draft(draft_id: int, organization_id: str = Depends(get_organization_
             metadata={"draft_id": str(draft_id), "reason": "deleted_by_user"}
         )
         return {"status": "success"}
-    except HTTPException:
-        raise
     except Exception as e:
         print(f"Draft delete error: {e}")
         return {"status": "error", "message": str(e)}
@@ -554,7 +558,7 @@ async def execute_draft_v2(draft_id: int, current_user: Dict[str, Any] = Depends
 @app.get("/scheduled-emails")
 def get_scheduled_emails(organization_id: str = Depends(get_organization_id)):
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         cursor.execute("""
             SELECT id, payload->>'sender_email' as sender, payload->>'subject' as subject, 
@@ -582,7 +586,7 @@ def update_email_scheduling(id: int, update: SchedulingUpdate, organization_id: 
                 return {"status": "error", "message": "Mail is currently locked for processing. Please wait 5 minutes."}
             redis_client.setex(lock_key, 300, "locked")
         
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
         cursor.execute("""
             UPDATE email_actions 
@@ -605,51 +609,43 @@ class TimeUpdate(BaseModel):
     scheduled_time: str
 
 @app.patch("/email-actions/{id}/set-time")
-def set_email_time(id: int, update: TimeUpdate, organization_id: str = Depends(get_organization_id)):
+def set_email_time(id: int, update: TimeUpdate):
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
-        cursor.execute("UPDATE email_actions SET scheduled_time = %s WHERE id = %s AND organization_id = %s", (update.scheduled_time, id, organization_id))
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Email action not found")
+        cursor.execute("UPDATE email_actions SET scheduled_time = %s WHERE id = %s", (update.scheduled_time, id))
         conn.commit()
         return {"status": "success"}
-    except HTTPException:
-        raise
     except Exception as e:
         print(f"Set time error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        return {"status": "error", "message": str(e)}
     finally:
         if 'conn' in locals(): conn.close()
 
 @app.patch("/email-actions/{id}/confirm")
-def confirm_email_meeting(id: int, update: ConfirmUpdate, organization_id: str = Depends(get_organization_id)):
+def confirm_email_meeting(id: int, update: ConfirmUpdate):
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
         cursor.execute("""
             UPDATE email_actions 
             SET scheduling_status = 'Confirmed', 
                 google_event_id = %s,
                 scheduled_time = COALESCE(%s, scheduled_time)
-            WHERE id = %s AND organization_id = %s
-        """, (update.google_event_id, update.scheduled_time, id, organization_id))
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Email action not found")
+            WHERE id = %s
+        """, (update.google_event_id, update.scheduled_time, id))
         conn.commit()
         return {"status": "success"}
-    except HTTPException:
-        raise
     except Exception as e:
         print(f"Confirmation update error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        return {"status": "error", "message": str(e)}
     finally:
         if 'conn' in locals(): conn.close()
 
 @app.put("/email-actions/{id}/ignore")
 def ignore_email_action(id: int, organization_id: str = Depends(get_organization_id)):
     try:
-        conn = get_db_connection(org_id=organization_id)
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
         cursor.execute("UPDATE email_actions SET scheduling_status = 'Ignored' WHERE id = %s AND organization_id = %s", (id, organization_id))
         conn.commit()
@@ -675,7 +671,7 @@ class UserProfile(BaseModel):
 async def get_user_profile(current_user: Dict[str, Any] = Depends(get_current_user)):
     """Fetches the persistent user profile from the database for the authenticated user."""
     try:
-        conn = get_db_connection(org_id=str(current_user['organization_id']))
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         cursor.execute(
             "SELECT name, tone_preference, signature, daily_goal FROM user_profiles WHERE user_id = %s",
@@ -693,7 +689,7 @@ async def get_user_profile(current_user: Dict[str, Any] = Depends(get_current_us
 async def update_user_profile(profile: UserProfile, current_user: Dict[str, Any] = Depends(get_current_user)):
     """Updates the persistent user profile in the database for the authenticated user."""
     try:
-        conn = get_db_connection(org_id=str(current_user['organization_id']))
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor()
         cursor.execute("""
             UPDATE user_profiles 
@@ -728,7 +724,7 @@ async def chat_assistant(req: ChatRequest, current_user: dict = Depends(get_curr
     # 2. Fetch some email context (explicitly include effective timestamps so the model can determine newest-first)
     email_context = ""
     try:
-        conn = get_db_connection(org_id=str(current_user['organization_id']))
+        conn = psycopg2.connect(DATABASE_URL)
         cursor = conn.cursor(cursor_factory=RealDictCursor)
         # Only fetch emails for this user's organization
         cursor.execute(
